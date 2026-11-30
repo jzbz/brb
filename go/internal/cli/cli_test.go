@@ -511,6 +511,23 @@ func TestDoctorWarnsAboutAnInapplicableCompressionLevel(t *testing.T) {
 	}
 }
 
+func TestDoctorSilentWhenCompressionLevelIsZero(t *testing.T) {
+	home := isolate(t)
+	src := filepath.Join(home, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, comp := range []string{"xz", "lz4", "none"} {
+		t.Run("comp="+comp, func(t *testing.T) {
+			writeConfig(t, home, "SOURCE_DIR="+src+"\nCOMPRESSION="+comp+"\nCOMPRESSION_LEVEL=0\n")
+			_, _, errOut := runMain(t, "doctor")
+			if strings.Contains(errOut, "COMPRESSION_LEVEL=0 is ignored") {
+				t.Errorf("doctor warned about COMPRESSION_LEVEL=0 for %s:\n%s", comp, errOut)
+			}
+		})
+	}
+}
+
 func TestDoctorIsHappyWithAFreshKey(t *testing.T) {
 	home := isolate(t)
 	if err := tools.Detect(context.Background()).Require(backupTools...); err != nil {

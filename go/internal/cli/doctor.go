@@ -125,14 +125,16 @@ func doctor(ctx context.Context, cfg *config.Config, cfgPath string, p *ui.Print
 	// nothing when it is not passed, so an operator who sets COMPRESSION=xz and
 	// COMPRESSION_LEVEL=9 would otherwise get neither the level nor a word
 	// about it, and would go on believing the setting did something.
-	switch {
-	case tools.NoCompression(cfg.Compression):
-		p.Warn("COMPRESSION=%s: COMPRESSION_LEVEL=%d is ignored, nothing is compressed",
-			cfg.Compression, cfg.CompressionLevel)
-	case !tools.LevelApplies(cfg.Compression):
-		p.Warn("COMPRESSION_LEVEL=%d is ignored for %s: mksquashfs takes -Xcompression-level for zstd, gzip and lzo only",
-			cfg.CompressionLevel, cfg.Compression)
-		p.Step("to tune %s, set COMPRESSION=zstd instead, or accept its default level", cfg.Compression)
+	if cfg.CompressionLevel != 0 {
+		switch {
+		case tools.NoCompression(cfg.Compression):
+			p.Warn("COMPRESSION=%s: COMPRESSION_LEVEL=%d is ignored, nothing is compressed",
+				cfg.Compression, cfg.CompressionLevel)
+		case !tools.LevelApplies(cfg.Compression):
+			p.Warn("COMPRESSION_LEVEL=%d is ignored for %s: mksquashfs takes -Xcompression-level for zstd, gzip and lzo only",
+				cfg.CompressionLevel, cfg.Compression)
+			p.Step("to tune %s, set COMPRESSION=zstd instead, or accept its default level", cfg.Compression)
+		}
 	}
 
 	p.Raw("")
