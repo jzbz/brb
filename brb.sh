@@ -1788,7 +1788,10 @@ cmd_verify_disc() {
   # disc carries an archive name, so an unguarded expansion died here under
   # set -u before a single hash was checked. Warn only when a writer config
   # happens to be loaded and disagrees with the disc.
-  if [[ -f "$mp/MANIFEST.txt" && -n "${ARCHIVE_NAME:-}" ]]; then
+  # ! -L before -f: -f follows a link, so a symlinked MANIFEST.txt pointed off
+  # the disc would be read by sed even though ingest and the Go reader never
+  # follow symlinks on the media.
+  if [[ ! -L "$mp/MANIFEST.txt" && -f "$mp/MANIFEST.txt" && -n "${ARCHIVE_NAME:-}" ]]; then
     marc="$(sed -n 's/^archive name[[:space:]]*:[[:space:]]*//p' "$mp/MANIFEST.txt" | head -1 || true)"
     # The comparison is against the raw field; only what is PRINTED is escaped.
     # MANIFEST.txt is a plain text file on the disc, so its archive-name line is

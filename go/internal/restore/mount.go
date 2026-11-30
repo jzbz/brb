@@ -295,7 +295,7 @@ func VerifyDisc(ctx context.Context, o Options, n int, mountPoint string) error 
 	// reader config that names no archive gets the warning on nearly every
 	// disc. The README's table of reader differences lists it.
 	if o.Cfg.ArchiveName != "" {
-		if marc := manifestArchiveName(mp); marc != "" && marc != o.Cfg.ArchiveName {
+		if marc := manifestArchiveName(discRoot); marc != "" && marc != o.Cfg.ArchiveName {
 			o.UI.Warn("this disc belongs to archive '%s', not '%s'", marc, o.Cfg.ArchiveName)
 		}
 	}
@@ -318,20 +318,23 @@ func VerifyDisc(ctx context.Context, o Options, n int, mountPoint string) error 
 
 // manifestArchiveName reads the "archive name" field from a disc's
 // MANIFEST.txt, or "" when there is no manifest, no such field, or something
-// other than a regular file under that name. The last is brb.sh's
-// [[ -f MANIFEST.txt ]], and it is not only parity: a FIFO there blocked the
-// open below until a second signal, and config.Load always fills in an archive
-// name, so every verify-disc reached it.
-func manifestArchiveName(mp string) string {
-	path := filepath.Join(mp, manifestName)
-	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+// other than a regular file under that name (including a symbolic link). Using
+// discEntry and root.Open confines the lookup to the mounted disc — matching
+// brb.sh's `! -L` and `-f` checks — so a Rock Ridge symlink cannot redirect the
+// read onto a host file and a FIFO cannot block open(2).
+func manifestArchiveName(root *os.Root) string {
+	fi, err := discEntry(root, manifestName)
+	if err != nil || !fi.Mode().IsRegular() {
 		return ""
 	}
-	f, err := os.Open(path)
+	f, err := root.Open(manifestName)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
+	if ofi, err := f.Stat(); err != nil || !ofi.Mode().IsRegular() || !os.SameFile(fi, ofi) {
+		return ""
+	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 4<<10), maxManifestLine)
 	for sc.Scan() {

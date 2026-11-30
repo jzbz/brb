@@ -122,6 +122,46 @@ func TestVerifyDiscStepsPastANonRegularManifest(t *testing.T) {
 	}
 }
 
+// TestVerifyDiscStepsPastASymlinkedManifest: manifestArchiveName used to stat
+// and open MANIFEST.txt directly by path, so a Rock Ridge symlink pointing off
+// the disc was followed onto the host filesystem (reading an arbitrary file or
+// blocking on a linked FIFO) even though SHA512SUMS, data/ and ingest already
+// refuse symlinks on the media.
+func TestVerifyDiscStepsPastASymlinkedManifest(t *testing.T) {
+	e := newEnv(t)
+	e.cfg.ArchiveName = "mine"
+
+	// Symlink to a regular file off the disc carrying an archive name: it must
+	// not be followed or read.
+	mp := verifyDiscDir(t)
+	outside := filepath.Join(t.TempDir(), "host-file")
+	if err := os.WriteFile(outside, []byte("archive name    : leaked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(mp, manifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyDisc(context.Background(), e.opts(), 1, mp); err != nil {
+		t.Fatalf("VerifyDisc with a symlinked MANIFEST.txt: %v\n%s", err, e.log())
+	}
+	if strings.Contains(e.log(), "leaked") {
+		t.Errorf("VerifyDisc followed a symlinked MANIFEST.txt off the disc:\n%s", e.log())
+	}
+
+	// Symlink to a FIFO off the disc: must be stepped past without blocking.
+	mp = verifyDiscDir(t)
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	if err := os.Symlink(fifo, filepath.Join(mp, manifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWithin(t, e.opts(), mp, fifo); err != nil {
+		t.Fatalf("VerifyDisc with a MANIFEST.txt linked to a FIFO: %v\n%s", err, e.log())
+	}
+}
+
 // TestVerifyDiscRefusesASymlinkedDataDir: os.ReadDir follows a symlinked data/
 // wherever it points, so the identity gate saw an image that is not on the disc
 // and the disc verified, while brb.sh's `find -P` will not descend the link and
