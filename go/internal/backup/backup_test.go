@@ -565,12 +565,11 @@ func TestRawBudget(t *testing.T) {
 		{name: "NaN falls back to 1.0", image: 1000, ratio: math.NaN(), want: 1000},
 		{name: "Inf falls back to 1.0", image: 1000, ratio: math.Inf(1), want: 1000},
 		{name: "never returns zero", image: 1, ratio: 1000, want: 1},
-		// A ratio small enough that budget/ratio leaves the int64 range. The
-		// conversion is implementation-defined there — amd64 yields MinInt64 —
-		// so without the floor this came back negative. doctor printed exactly
-		// that, -9223372036854775808 B, until it stopped carrying its own copy
-		// of this function.
-		{name: "a ratio too small to convert", image: 21999955782, ratio: 1e-10, want: 1},
+		// A ratio small enough that budget/ratio leaves the int64 range. An
+		// unguarded float64-to-int64 conversion is implementation-defined
+		// (MinInt64 on amd64, MaxInt64 on arm64), so RawBudget saturates at
+		// math.MaxInt64 before converting.
+		{name: "a ratio too small to convert", image: 21999955782, ratio: 1e-10, want: math.MaxInt64},
 		{
 			name: "bd25 default budget", image: 21999955782, ratio: 1.0, want: 21999955782,
 		},
@@ -582,6 +581,19 @@ func TestRawBudget(t *testing.T) {
 				t.Errorf("RawBudget(%d, %v) = %d, want %d", tc.image, tc.ratio, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRawBudgetSaturatesOnOverflow(t *testing.T) {
+	t.Parallel()
+	const img int64 = 21999955782
+	for _, ratio := range []float64{1e-10, 1e-12, 1e-308} {
+		if got := RawBudget(img, ratio); got != math.MaxInt64 {
+			t.Errorf("RawBudget(%d, %g) = %d, want math.MaxInt64 (%d)", img, ratio, got, int64(math.MaxInt64))
+		}
+	}
+	if got := RawBudget(-img, 1e-10); got != 1 {
+		t.Errorf("RawBudget(%d, 1e-10) = %d, want 1", -img, got)
 	}
 }
 

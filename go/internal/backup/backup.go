@@ -154,11 +154,18 @@ func RawBudget(imageBudget int64, ratio float64) int64 {
 	if !(ratio > 0) || math.IsInf(ratio, 0) || math.IsNaN(ratio) {
 		ratio = 1.0
 	}
-	b := int64(float64(imageBudget) / ratio)
-	if b < 1 {
-		b = 1
+	q := float64(imageBudget) / ratio
+	// float64(math.MaxInt64) rounds up to 2^63, which is the exact boundary
+	// where int64(q) becomes implementation-defined (MinInt64 on amd64,
+	// MaxInt64 on arm64). Clamp both ends in float64 before converting so
+	// every architecture returns the same saturated value.
+	if q < 1 {
+		return 1
 	}
-	return b
+	if q >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(q)
 }
 
 // round3 rounds to three decimal places, which is the precision every pack
