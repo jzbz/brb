@@ -51,11 +51,11 @@ COMMANDS
                            for this archive alone, encrypts to it as usual, and
                            writes the secret key onto every disc as identity.txt,
                            so the discs open with nothing but themselves in hand
-                           (age -d -i /mnt/identity.txt ...; a brb restore wants
-                           AGE_IDENTITY pointed at a copy of that file). Not
-                           encryption in any real sense — it is for a set meant
-                           to outlive anyone who could be asked for the key. The
-                           key is always fresh: AGE_RECIPIENTS_FILE and
+                           (age -d -i /mnt/identity.txt ...; brb ingest stages
+                           that file and restore uses it automatically, with no
+                           AGE_IDENTITY configured). Not encryption in any real
+                           sense — it is for a set meant to outlive anyone who
+                           could be asked for the key. The key is always fresh: AGE_RECIPIENTS_FILE and
                            AGE_IDENTITY are not read, so this can never publish a
                            key that other archives were encrypted to. Same as
                            PUBLIC_ARCHIVE=1 in the config; neither can turn the
