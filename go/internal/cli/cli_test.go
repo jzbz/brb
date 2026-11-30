@@ -283,6 +283,39 @@ func TestSymlinkedSourceDirIsFollowed(t *testing.T) {
 	}
 }
 
+// TestSymlinkedSourceDirWithTrailingSlash covers a symlinked SOURCE_DIR written
+// with a trailing slash (or "/."), which is what tab-completion produces. POSIX
+// lstat follows a trailing slash, so resolveSourceDir used to see a directory
+// and leave SOURCE_DIR untouched until scan.Walk cleaned it and failed with
+// "is not a directory".
+func TestSymlinkedSourceDirWithTrailingSlash(t *testing.T) {
+	home := isolate(t)
+	real := filepath.Join(home, "real-photos")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "photos")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+
+	for _, suffix := range []string{"/", "/."} {
+		t.Run("suffix="+suffix, func(t *testing.T) {
+			writeConfig(t, home, "SOURCE_DIR="+link+suffix+"\nSTAGING="+filepath.Join(home, "staging")+"\n")
+			status, _, stderr := runMain(t, "plan")
+			if status != exitOK {
+				t.Fatalf("plan on SOURCE_DIR=%s exit = %d, want %d\n%s", link+suffix, status, exitOK, stderr)
+			}
+			if !strings.Contains(stderr, "is a symlink to "+real) {
+				t.Errorf("plan did not report resolving symlinked SOURCE_DIR:\n%s", stderr)
+			}
+		})
+	}
+}
+
 func TestMainVersion(t *testing.T) {
 	isolate(t)
 	for _, args := range [][]string{{"version"}, {"--version"}} {

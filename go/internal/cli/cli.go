@@ -241,11 +241,15 @@ func resolveSourceDir(cfg *config.Config, p *ui.Printer) error {
 	if cfg.SourceDir == "" {
 		return nil
 	}
-	fi, err := os.Lstat(cfg.SourceDir)
+	// Clean first, matching scan.Walk: POSIX lstat follows a trailing slash
+	// (or "/."), so "link/" would look like an ordinary directory here and
+	// then fail in scan.Walk once filepath.Clean strips the suffix.
+	clean := filepath.Clean(cfg.SourceDir)
+	fi, err := os.Lstat(clean)
 	if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 		return nil // missing or ordinary: Validate reports the former
 	}
-	target, err := filepath.EvalSymlinks(cfg.SourceDir)
+	target, err := filepath.EvalSymlinks(clean)
 	if err != nil {
 		return fmt.Errorf("SOURCE_DIR %s is a symlink that cannot be followed: %w", cfg.SourceDir, err)
 	}
