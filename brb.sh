@@ -494,7 +494,9 @@ dir_path() {  # dir_path DIR
 #     the directory can write both halves of a matching pair.
 secure_dir() {
   local d owner
-  d="$(dir_path "$1")"
+  # Sentinel keeps any trailing newline in $1 intact (command substitution
+  # would otherwise strip it, turning "link/\n" into "link/" and bypassing -L).
+  d="$(dir_path "$1"; printf x)"; d="${d%x}"
   [[ -n "$d" ]] || die "no STAGING directory configured — set STAGING in $CONFIG_FILE or in the environment"
   if [[ -L "$d" ]]; then
     die "$(esc_str "$d") is a symlink (-> $(esc_str "$(readlink -- "$d" 2>/dev/null || true)")); a staging directory must be a real directory, because decrypted images are written into it by name and would follow the link — remove the link, or point STAGING at the directory itself"
@@ -2309,7 +2311,7 @@ par2_repair_image() {
 # silenced here) and carries on with the rest of the tree. A destination the
 # restore cannot even read is one unsquashfs is about to fail on anyway.
 refuse_symlinked_dirs() {
-  local d; d="$(dir_path "$1")"; [[ -n "$d" ]] || d="/"
+  local d; d="$(dir_path "$1"; printf x)"; d="${d%x}"; [[ -n "$d" ]] || d="/"
   local -a bad=()
   local p
   while IFS= read -r -d '' p; do
@@ -2370,7 +2372,7 @@ refuse_symlinked_dirs() {
 # now done).
 refuse_symlinks_at_dirs() {  # refuse_symlinks_at_dirs IMAGE DEST [ONLY]
   local img="$1" d only="${3:-}"
-  d="$(dir_path "$2")"; [[ -n "$d" ]] || d="/"
+  d="$(dir_path "$2"; printf x)"; d="${d%x}"; [[ -n "$d" ]] || d="/"
   local -a bad=()
   local p e
   # A destination that is itself a link is caught above; the belt to that
@@ -2825,7 +2827,7 @@ cmd_restore() {
   # string and an extraction given the raw string were checking one path and
   # writing another (see dir_path). The Go reader does the same, with
   # filepath.Clean at the head of Extract.
-  dest="$(dir_path "$dest")"
+  dest="$(dir_path "$dest"; printf x)"; dest="${dest%x}"
   shift || true
   local only="" onedisc="" partial=0
   while (( $# )); do
