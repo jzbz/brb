@@ -54,15 +54,16 @@ func SecureStaging(root string, subs ...string) error {
 //   - The directory must not be a symlink. Images are written into these
 //     directories by name, and a symlink planted at "img", "enc" or "restore"
 //     before the run sends every one of them wherever the planter chose.
-//   - It is created if missing, and its mode is forced to 0700 whether or not
-//     it was just created. Mkdir applies the mode only to what it makes, so a
-//     directory the operator created by hand keeps whatever the umask gave it.
-//     A chmod that fails is fatal: for as long as a run lasts this tree holds
-//     the archive in the clear, and "could not lock the door" is not something
-//     to proceed past.
-//   - It must belong to the user running this process. A directory another
-//     account owns is one that account can rename, replace or fill at will,
-//     between any check made here and any write made later.
+//   - It is created if missing and must belong to the user running this
+//     process. A directory another account owns is one that account can rename,
+//     replace or fill at will, between any check made here and any write made
+//     later. Checking ownership before chmod ensures a root run never mutates a
+//     foreign directory's mode before refusing it.
+//   - Its mode is forced to 0700 whether or not it was just created. Mkdir
+//     applies the mode only to what it makes, so a directory the operator
+//     created by hand keeps whatever the umask gave it. A chmod that fails is
+//     fatal: for as long as a run lasts this tree holds the archive in the
+//     clear, and "could not lock the door" is not something to proceed past.
 //
 // The ownership rule is not redundant with the chmod rule, and it is the one
 // that matters most to the writer: chmod fails on a foreign directory only for
@@ -139,12 +140,10 @@ func SecureDir(dir string) error {
 		return fmt.Errorf("opening %s: %w", dir, err)
 	}
 	defer d.Close()
-	// fchmod and fstat on the descriptor: the inode the checks below describe
+	// fstat and fchmod on the descriptor: the inode the checks below describe
 	// is the inode the run will write into, whatever happens to the name.
-	if err := d.Chmod(0o700); err != nil {
-		return fmt.Errorf("securing %s, which will hold plaintext: %w — "+
-			"fix its permissions, or point STAGING at a directory you own", dir, err)
-	}
+	// Check type and ownership before chmod so a root run refuses a foreign
+	// directory without mutating its permissions first.
 	fi, err := d.Stat()
 	if err != nil {
 		return fmt.Errorf("%s: %w", dir, err)
@@ -159,6 +158,10 @@ func SecureDir(dir string) error {
 		return fmt.Errorf("%s is owned by uid %d, not by this process (uid %d); "+
 			"whoever owns it can replace anything under it while plaintext is being written there — "+
 			"%s", dir, owner, os.Geteuid(), ownershipAdvice(dir, owner))
+	}
+	if err := d.Chmod(0o700); err != nil {
+		return fmt.Errorf("securing %s, which will hold plaintext: %w — "+
+			"fix its permissions, or point STAGING at a directory you own", dir, err)
 	}
 	return nil
 }

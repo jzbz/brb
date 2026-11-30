@@ -479,19 +479,20 @@ dir_path() {  # dir_path DIR
 #     directories by name, and a link planted at "restore" or "enc" before the
 #     run sends every one of them wherever the planter chose. -L is a test on
 #     the link itself, dangling or not, and never on what it points at.
-#   - It is created if missing, and its mode is forced to 0700 whether or not
-#     it was just created: mkdir -p applies the umask only to what it makes, so
-#     a directory the operator made by hand keeps whatever mode it had. A chmod
-#     that FAILS is fatal — for as long as a restore runs this tree holds the
-#     whole archive in the clear, and "could not lock the door" is not a thing
-#     to walk past.
-#   - It must belong to the user running this command. A directory another
-#     account owns is one that account can rename, replace or fill at will,
-#     between any check made here and any write made later — the ownership
-#     check is what turns the two checks above from a race into a guarantee.
+#   - It is created if missing and must belong to the user running this
+#     command. A directory another account owns is one that account can rename,
+#     replace or fill at will, between any check made here and any write made
+#     later — the ownership check is what turns the two checks above from a
+#     race into a guarantee, and checking it before chmod ensures a root run
+#     never mutates a foreign directory's permissions before refusing it.
 #     It is also what the plaintext cache in prepare_image rests on: that cache
 #     trusts a hash sidecar sitting in these same directories, and whoever owns
 #     the directory can write both halves of a matching pair.
+#   - Its mode is forced to 0700 whether or not it was just created: mkdir -p
+#     applies the umask only to what it makes, so a directory the operator made
+#     by hand keeps whatever mode it had. A chmod that FAILS is fatal — for as
+#     long as a restore runs this tree holds the whole archive in the clear,
+#     and "could not lock the door" is not a thing to walk past.
 secure_dir() {
   local d owner
   # Sentinel keeps any trailing newline in $1 intact (command substitution
@@ -503,8 +504,6 @@ secure_dir() {
   fi
   mkdir -p -- "$d" \
     || die "could not create $(esc_str "$d"); if something that is not a directory is in the way, remove it, or point STAGING elsewhere"
-  chmod 700 -- "$d" \
-    || die "could not secure $(esc_str "$d"), which will hold plaintext — fix its permissions, or point STAGING at a directory you own"
   [[ -d "$d" ]] \
     || die "$(esc_str "$d") exists and is not a directory — remove it, or point STAGING elsewhere"
   owner="$(dir_owner "$d")"
@@ -513,6 +512,8 @@ secure_dir() {
   if (( owner != EUID )); then
     die "$(esc_str "$d") is owned by uid $owner, not by this process (uid $EUID); whoever owns it can replace anything under it while a restore is writing plaintext there — $(ownership_advice "$d" "$owner")"
   fi
+  chmod 700 -- "$d" \
+    || die "could not secure $(esc_str "$d"), which will hold plaintext — fix its permissions, or point STAGING at a directory you own"
 }
 
 # What to do about a staging directory somebody else owns. Under sudo the

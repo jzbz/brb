@@ -112,39 +112,36 @@ func TestSecureStagingRefusesAnEmptyRoot(t *testing.T) {
 	}
 }
 
-// A staging directory this process cannot chmod is one it does not own, and
-// "could not lock the door" is fatal, not a warning: for as long as a run
-// lasts this tree holds the archive in the clear. As non-root that is what a
-// root-owned directory looks like; as root chmod succeeds and the ownership
-// check below takes over.
-func TestSecureDirFailsWhenItCannotTighten(t *testing.T) {
+// A staging directory owned by another uid is refused on ownership before
+// SecureDir attempts chmod, so running as root cannot mutate a foreign
+// directory's permissions on the way to refusing it, and a non-root caller
+// gets the ownership refusal directly.
+func TestSecureDirRefusesForeignDirectoryBeforeChmod(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("skipping: root can chmod anything, and must not chmod /proc")
+		t.Skip("skipping: /proc is owned by uid 0; root ownership refusal is covered below")
 	}
-	// /proc is a directory root owns that no unprivileged process can chmod,
-	// and that nothing here can damage by trying.
 	if fi, err := os.Stat("/proc"); err != nil || !fi.IsDir() {
 		t.Skip("skipping: no /proc to stand in for a directory somebody else owns")
 	}
 	err := SecureDir("/proc")
-	if err == nil || !strings.Contains(err.Error(), "securing /proc") {
-		t.Fatalf("SecureDir(/proc) = %v, want a fatal chmod failure", err)
+	if err == nil || !strings.Contains(err.Error(), "is owned by uid 0") {
+		t.Fatalf("SecureDir(/proc) = %v, want an ownership refusal before chmod", err)
 	}
 	if !strings.Contains(err.Error(), "point STAGING at a directory you own") {
 		t.Errorf("the refusal does not say what to do: %v", err)
 	}
 }
 
-// Under root chmod succeeds on anything, so the ownership check is the only
-// one of the three that can still fire — and root is the configuration
-// README.md recommends for a full backup, so it is the one that matters most.
-// Only root can build the fixture, so the test runs only as root.
+// Under root chmod succeeds on anything, so checking ownership BEFORE chmod is
+// what keeps a root run from mutating a foreign directory's permissions before
+// refusing it — and root is the configuration README.md recommends for a full
+// backup. Only root can build the fixture, so the test runs only as root.
 func TestSecureDirRefusesADirectoryOwnedBySomeoneElse(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("skipping: only root can create a directory owned by another uid")
 	}
 	dir := filepath.Join(t.TempDir(), "theirs")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	const nobody = 65534
@@ -157,6 +154,13 @@ func TestSecureDirRefusesADirectoryOwnedBySomeoneElse(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "chown") {
 		t.Errorf("the refusal does not say what to do: %v", err)
+	}
+	fi, serr := os.Stat(dir)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	if fi.Mode().Perm() != 0o755 {
+		t.Errorf("foreign directory mode changed to %o; SecureDir must check ownership before chmod", fi.Mode().Perm())
 	}
 }
 
