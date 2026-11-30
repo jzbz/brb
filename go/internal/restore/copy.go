@@ -211,9 +211,6 @@ func (o Options) ddrescueResume(ctx context.Context, bin, src, dst string) (int6
 // puts it in place at dst. out and dst may be the same file, which is what a
 // resume does.
 func (o Options) ddrescueInto(ctx context.Context, bin, src, out, mapfile, dst string) (int64, error) {
-	log := o.logWriter()
-	defer log.Close()
-
 	for _, pass := range [][]string{
 		{"-n", "--", src, out, mapfile},
 		{"-d", "-r3", "--", src, out, mapfile},
