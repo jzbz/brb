@@ -1727,15 +1727,14 @@ func TestLoadRecipientsRecordsTheKeysAsWritten(t *testing.T) {
 	}
 }
 
-// TestLoadRecipientsRefusesMoreThanAgeCanDecrypt: age writes a file to any
-// number of recipients and refuses to read one encrypted to more than
-// agecrypt.MaxRecipients, so a recipients file one key too long used to make
-// a backup that exited 0 and that no current reader could open. backup used to
-// keep its own copy of the recipient probe, which a check added to agecrypt's
-// would have missed, so this pins it from here, through the file preflight
-// reads — and without the advice about mixing key types that age's own
-// refusals get, which would send the operator after a problem the file does
-// not have.
+// TestLoadRecipientsRefusesMoreThanAgeCanDecrypt: age refuses more than
+// agecrypt.MaxRecipients recipients (decoder from v1.3.2, encoder too from
+// v1.4.0), so a recipients file one key too long must fail in preflight — and
+// without the advice about mixing key types that age's own refusals get, which
+// would send the operator after a problem the file does not have. backup used
+// to keep its own copy of the recipient probe, which a check added to
+// agecrypt's would have missed, so this pins it from here, through the file
+// preflight reads.
 func TestLoadRecipientsRefusesMoreThanAgeCanDecrypt(t *testing.T) {
 	t.Parallel()
 	id, err := age.GenerateX25519Identity()

@@ -768,16 +768,16 @@ func TestCheckRecipientAdditionRefusesAMixedSet(t *testing.T) {
 	}
 }
 
-// TestMaxRecipientsIsAgesLimit pins MaxRecipients to the decoder actually
-// vendored. The limit lives in age's internal/format, unexported, so a copy of
-// the number is the only way to check it before encrypting; an age upgrade
-// that moved it would leave the copy quietly wrong in one direction or the
-// other. A file encrypted to exactly MaxRecipients copies of one key must
-// decrypt, and one encrypted to one more must not — and Encrypt must accept
-// both, which is the whole reason the check exists.
+// TestMaxRecipientsIsAgesLimit pins MaxRecipients to the limit enforced by the
+// vendored age package. The limit lives in age's internal/format, unexported,
+// so a copy of the number is the only way ProbeRecipients can return
+// ErrTooManyRecipients before encrypting; an age upgrade that moved it would
+// leave the copy quietly wrong in one direction or the other. A file encrypted
+// to exactly MaxRecipients copies of one key must encrypt and decrypt, and
+// encrypting to one more must be refused by age.Encrypt (v1.4.0+).
 func TestMaxRecipientsIsAgesLimit(t *testing.T) {
 	id := mustIdentity(t)
-	encryptTo := func(n int) []byte {
+	encryptTo := func(n int) ([]byte, error) {
 		recs := make([]age.Recipient, n)
 		for i := range recs {
 			recs[i] = id.Recipient()
@@ -785,31 +785,36 @@ func TestMaxRecipientsIsAgesLimit(t *testing.T) {
 		var buf bytes.Buffer
 		w, err := age.Encrypt(&buf, recs...)
 		if err != nil {
-			t.Fatalf("age.Encrypt to %d recipients: %v", n, err)
+			return nil, err
 		}
 		if _, err := w.Write([]byte("brb")); err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		if err := w.Close(); err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
-		return buf.Bytes()
+		return buf.Bytes(), nil
 	}
-	if _, err := age.Decrypt(bytes.NewReader(encryptTo(MaxRecipients)), id); err != nil {
+	ct, err := encryptTo(MaxRecipients)
+	if err != nil {
+		t.Fatalf("age.Encrypt to MaxRecipients=%d recipients: %v — "+
+			"the vendored age lowered its limit", MaxRecipients, err)
+	}
+	if _, err := age.Decrypt(bytes.NewReader(ct), id); err != nil {
 		t.Errorf("age cannot decrypt a file encrypted to MaxRecipients=%d recipients: %v — "+
 			"the vendored age lowered its limit", MaxRecipients, err)
 	}
-	if _, err := age.Decrypt(bytes.NewReader(encryptTo(MaxRecipients+1)), id); err == nil {
-		t.Errorf("age decrypts a file encrypted to MaxRecipients+1=%d recipients — "+
+	if _, err := encryptTo(MaxRecipients + 1); err == nil {
+		t.Errorf("age.Encrypt accepted MaxRecipients+1=%d recipients — "+
 			"the vendored age raised or dropped its limit; move MaxRecipients with it", MaxRecipients+1)
 	}
 }
 
-// TestProbeRecipientsRefusesMoreThanAgeCanDecrypt: the probe asks age's
-// encoder, which writes any number of stanzas, so the decoder's limit has to
-// be checked by count — and init-key, through CheckRecipientAddition, must not
-// add the key that crosses it. Neither refusal may carry the advice about
-// mixing key types, which is a different problem.
+// TestProbeRecipientsRefusesMoreThanAgeCanDecrypt: the probe checks
+// MaxRecipients by count so it returns ErrTooManyRecipients — and init-key,
+// through CheckRecipientAddition, must not add the key that crosses it.
+// Neither refusal may carry the advice about mixing key types, which is a
+// different problem.
 func TestProbeRecipientsRefusesMoreThanAgeCanDecrypt(t *testing.T) {
 	id := mustIdentity(t)
 	recs := make([]age.Recipient, MaxRecipients+1)

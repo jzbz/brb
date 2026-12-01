@@ -56,22 +56,22 @@ var ErrNoIdentities = errors.New("agecrypt: no age identities")
 
 // MaxRecipients is the most recipients a file brb writes may be encrypted to.
 //
-// The limit is age's, and it is a decoder limit only. filippo.io/age v1.3.2's
-// header parser refuses a file carrying more than 1024 recipient stanzas
-// (maxRecipientStanzas, in its internal/format package and unexported, so it is
-// restated here), while its encoder writes as many as it is handed without a
-// word. A recipients file with one key too many therefore made a backup that
-// exited 0 and that neither this build's reader nor brb.sh, on an age CLI of
-// 1.3.2 or later, could open. age 1.3.1 and earlier have no such limit, so a
-// set written past it before this check existed is readable with one of those.
+// The limit is age's: filippo.io/age v1.3.2 added a 1024-stanza cap to its
+// header parser (maxRecipientStanzas, in its internal/format package and
+// unexported, so it is restated here), and v1.4.0 added the same cap to its
+// encoder. age 1.3.1 and earlier have no such limit, so a set written past it
+// before this check existed is readable with one of those. Checking the count
+// explicitly before calling age.Encrypt lets [ProbeRecipients] return
+// [ErrTooManyRecipients] instead of an unexported error string, so callers
+// report the count limit rather than the key-mixing advice.
 //
 // Every recipient type [ParseRecipientsFile] yields, X25519 and the hybrid
 // post-quantum one, writes exactly one stanza, so counting recipients is
 // counting stanzas, and a key listed twice counts twice because age writes it
 // twice. The header's own 2 MiB cap is out of reach within the count for those
 // types: 1024 hybrid stanzas come to about 1.6 MB. TestMaxRecipientsIsAgesLimit
-// holds the number to the vendored decoder, so an age upgrade that moves it
-// fails a test instead of quietly misplacing this guard.
+// holds the number to the vendored age package, so an age upgrade that moves
+// it fails a test instead of quietly misplacing this guard.
 const MaxRecipients = 1024
 
 // ErrTooManyRecipients is wrapped by [ProbeRecipients]' refusal of a set
@@ -508,10 +508,10 @@ var syncDir = fsx.SyncDir
 // The probe is the same call [Encrypt] makes, so anything age will object to
 // about the set is objected to here instead, at the cost of one header.
 //
-// That covers what the ENCODER objects to and nothing more, so the one limit
-// only age's decoder enforces, [MaxRecipients], is checked here by count
-// before the probe runs: the encoder would accept the set, and every disc
-// encrypted to it would be unreadable.
+// [MaxRecipients] is checked by count before the probe runs so it fails with
+// [ErrTooManyRecipients] (age's own stanza-limit error is unexported, and
+// callers distinguish this refusal from key-mixing) and without doing 1025+
+// key-wrap operations first.
 func ProbeRecipients(recs []age.Recipient) error {
 	if len(recs) == 0 {
 		return ErrNoRecipients

@@ -1073,9 +1073,9 @@ never will be.
   keys to the recipients file and every image becomes decryptable by any of them.
   `brb init-key --rescue-key` is that mechanism applied to your own second key —
   see [Keys, and the rescue key](#keys-and-the-rescue-key). The ceiling is 1024
-  keys: age will encrypt a file to more, but no age from 1.3.2 on will decrypt
-  it, so `backup` refuses a recipients file that long and `init-key` will not
-  add a key past it.
+  keys: no age from 1.3.2 on will decrypt a file with more (and age 1.4.0+
+  refuses to encrypt one either), so `backup` refuses a recipients file that
+  long and `init-key` will not add a key past it.
 - **An identity can be passphrase-protected** (`age -p`) and used exactly like a
   plain one on the restore side; `brb` unlocks it once per command. The
   passphrase is read from `/dev/tty` and nowhere else, so it is the one prompt

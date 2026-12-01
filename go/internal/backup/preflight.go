@@ -134,7 +134,7 @@ func (r *runner) loadRecipients() error {
 	}
 	// agecrypt.ProbeRecipients says why the set is probed at all. This used to
 	// call a second copy of it kept here, so a check added to agecrypt's — the
-	// recipient count age's decoder allows, agecrypt.MaxRecipients — would have
+	// recipient limit age enforces, agecrypt.MaxRecipients — would have
 	// passed by the one path that writes discs.
 	if err := agecrypt.ProbeRecipients(recs); err != nil {
 		if errors.Is(err, agecrypt.ErrTooManyRecipients) {
