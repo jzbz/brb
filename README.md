@@ -1,7 +1,5 @@
 # brb — Blu-ray Backup
 
-[![CI](https://github.com/jzbz/brb/actions/workflows/ci.yml/badge.svg)](https://github.com/jzbz/brb/actions/workflows/ci.yml)
-
 Independent, mountable, encrypted backup discs.
 
 `brb` bin-packs a directory tree into disc-sized groups, builds one self-contained
