@@ -165,7 +165,23 @@ sudo pacman -S ddrescue udisks2 util-linux
 
 ### Install brb itself
 
-The Go build is the one to install — it is the only one that can write a set:
+On Linux with [Homebrew](https://brew.sh/), one command installs the Go binary
+(`brb`), the bash reader (`brb.sh`), and their core runtime dependencies (`age`,
+`par2`, `squashfs`, `xorriso`):
+
+```bash
+brew install jzbz/tap/brb
+```
+
+The formula lives in `github.com/jzbz/homebrew-tap` and pins the published
+static binaries (`amd64` / `aarch64`) and `brb.sh` against each release's
+signed `SHA256SUMS`; see [Verifying a download](#verifying-a-download) below to
+verify the release key directly. Optional host tools (`ddrescue`/`gddrescue`,
+`udisks2`, `eject`) remain best installed from your distribution's package
+manager.
+
+Without Homebrew, the Go build is the one to install — it is the only one that
+can write a set:
 
 ```bash
 cd go && go build -o ~/.local/bin/brb ./cmd/brb
