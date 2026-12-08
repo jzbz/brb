@@ -1,0 +1,49 @@
+# Maintainer: Jonathan Zeppettini <jz@jz.bz>
+
+pkgname=brb
+pkgver=0.5.0
+pkgrel=1
+pkgdesc='Independent, mountable, encrypted Blu-ray backup discs'
+arch=('x86_64' 'aarch64')
+url='https://brb.plus/'
+license=('MIT')
+depends=(
+  'age'
+  'bash'
+  'libisoburn'
+  'par2cmdline'
+  'squashfs-tools'
+)
+makedepends=('go')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/jzbz/brb/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('b285decdbb1aa857647099d066fae56da4c271c3edf9a63def5fd69d85a34af8')
+
+prepare() {
+  cd "$pkgname-$pkgver/go"
+  go mod download
+}
+
+build() {
+  cd "$pkgname-$pkgver/go"
+  export CGO_ENABLED=0
+  go build \
+    -buildmode=pie \
+    -trimpath \
+    -mod=readonly \
+    -modcacherw \
+    -ldflags '-s -w' \
+    -o "$srcdir/brb" \
+    ./cmd/brb
+}
+
+check() {
+  cd "$pkgname-$pkgver/go"
+  go test ./...
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 "$srcdir/brb" "$pkgdir/usr/bin/brb"
+  install -Dm755 brb.sh "$pkgdir/usr/bin/brb.sh"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
