@@ -180,7 +180,20 @@ verify the release key directly. Optional host tools (`ddrescue`/`gddrescue`,
 `udisks2`, `eject`) remain best installed from your distribution's package
 manager.
 
-Without Homebrew, the Go build is the one to install — it is the only one that
+On Nix and NixOS, install the tagged release from the
+[`jzbz/nur`](https://github.com/jzbz/nur) flake — both `brb` and `brb.sh`, with
+`age`, `par2`, `squashfs-tools` and `xorriso` wired onto their paths
+(`github:jzbz/brb` builds `master` from this repository's `flake.nix`, and
+`nix develop` opens a shell with the toolchain):
+
+```bash
+nix profile install github:jzbz/nur#brb
+```
+
+With [NUR](https://github.com/nix-community/NUR) configured in NixOS or Home
+Manager, the same package is `pkgs.nur.repos.jz.brb`.
+
+Without a package manager, the Go build is the one to install — it is the only one that
 can write a set:
 
 ```bash
