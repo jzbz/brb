@@ -967,3 +967,49 @@ func TestWriteSumsKnownVerifiesWhatItReads(t *testing.T) {
 		t.Errorf("WriteSumsKnown with a malformed digest to verify against = %v, want a refusal of the digest", err)
 	}
 }
+
+// TestEscapeNamePreservesInvalidUTF8 pins that escaping a filename containing
+// backslash, newline, or carriage return preserves any non-UTF-8 bytes verbatim
+// instead of replacing them with U+FFFD via rune iteration.
+func TestEscapeNamePreservesInvalidUTF8(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	names := []string{
+		"bad\xff\\name",
+		"bad\xff\nname",
+		"bad\xff\rname",
+		"bad\xffplain",
+	}
+	for _, nm := range names {
+		p := filepath.Join(data, nm)
+		if err := os.WriteFile(p, []byte("hello world\n"), 0o644); err != nil {
+			t.Skipf("filesystem rejected non-UTF-8 filename %q: %v", nm, err)
+		}
+	}
+
+	sumPath := filepath.Join(dir, SumsName)
+	if err := WriteSumsKnown(t.Context(), dir, sumPath, nil); err != nil {
+		t.Fatalf("WriteSumsKnown: %v", err)
+	}
+	got, err := ReadSumFile(sumPath)
+	if err != nil {
+		t.Fatalf("ReadSumFile: %v", err)
+	}
+	for _, nm := range names {
+		key := "./data/" + nm
+		if got[key] != sumHelloWorld {
+			t.Errorf("ReadSumFile[%q] = %q, want %s (got keys: %v)", key, got[key], sumHelloWorld, got)
+		}
+	}
+	bad, err := VerifyDir(t.Context(), dir, sumPath)
+	if err != nil {
+		t.Fatalf("VerifyDir: %v", err)
+	}
+	if len(bad) != 0 {
+		t.Errorf("VerifyDir reported mismatch for clean non-UTF-8 filenames: %v", bad)
+	}
+}

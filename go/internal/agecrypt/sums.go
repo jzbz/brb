@@ -571,8 +571,9 @@ func escapeName(name string) (string, bool) {
 		return name, false
 	}
 	var b strings.Builder
-	for _, r := range name {
-		switch r {
+	b.Grow(len(name) + 8)
+	for i := 0; i < len(name); i++ {
+		switch c := name[i]; c {
 		case '\\':
 			b.WriteString(`\\`)
 		case '\n':
@@ -580,7 +581,7 @@ func escapeName(name string) (string, bool) {
 		case '\r':
 			b.WriteString(`\r`)
 		default:
-			b.WriteRune(r)
+			b.WriteByte(c)
 		}
 	}
 	return b.String(), true

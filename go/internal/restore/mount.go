@@ -307,7 +307,7 @@ func VerifyDisc(ctx context.Context, o Options, n int, mountPoint string) error 
 	}
 	if len(bad) > 0 {
 		for _, name := range bad {
-			o.UI.Warn("mismatch: %s", name)
+			o.UI.Warn("mismatch: %s", escapeLine(name))
 		}
 		o.UI.Warn("par2 may still recover this disc: run 'brb ingest' and then 'brb restore'")
 		return fmt.Errorf("restore: disc %d has %d file(s) that do not match their recorded hash: %w", n, len(bad), ErrVerifyFailed)
@@ -436,7 +436,7 @@ func Mount(ctx context.Context, o Options, n int, mountPoint string) error {
 		return fmt.Errorf("restore: mounting %s at %s: %w", plain, mountPoint, err)
 	}
 	o.UI.OK("disc %d mounted read-only at %s", n, mountPoint)
-	o.UI.Step("unmount with: umount %s", ui.ShellWord(mountPoint))
+	o.UI.Step("unmount with: umount %s", ui.ShellPath(mountPoint))
 	o.UI.Step("the decrypted image is at %s; remove it once you have unmounted", plain)
 	return nil
 }

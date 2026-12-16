@@ -366,7 +366,7 @@ func (o Options) discSums(root *os.Root, mp string) map[string]string {
 		delete(out, base)
 		o.UI.Warn("%s records two different hashes for %s; that copy cannot be checked as it is made — "+
 			"run 'brb verify-disc' against this disc, and re-master it from a good copy of the set if the sums file is damaged",
-			agecrypt.SumsName, base)
+			agecrypt.SumsName, escapeLine(base))
 	}
 	return out
 }
@@ -383,12 +383,26 @@ func discOfDataFiles(names []string) int {
 	return 0
 }
 
+var lineEscaper = strings.NewReplacer("\n", `\n`, "\r", `\r`)
+
+// escapeLine keeps an untrusted on-disc name or symlink target on one line so
+// it cannot split a diagnostic onto a forged second status line. Printer's
+// visible leaves '\n' alone for brb's own multi-line messages and escapes every
+// other control byte (C0, DEL, C1), so escaping '\n' and '\r' here gives
+// single-line names the same guarantee brb.sh's esc_str gives them.
+func escapeLine(s string) string {
+	if !strings.ContainsAny(s, "\n\r") {
+		return s
+	}
+	return lineEscaper.Replace(s)
+}
+
 // ingestName renders one file for the operator: what it is called on the disc,
 // and, when ingest stages it under a different name, that name too. Only the
 // per-disc sidecar parity is renamed, and an operator who has just been told to
 // run par2 against sidecars-disc03.par2 needs to have seen where it came from.
 func ingestName(src, dst string) string {
-	s, d := filepath.Base(src), filepath.Base(dst)
+	s, d := escapeLine(filepath.Base(src)), escapeLine(filepath.Base(dst))
 	if s == d {
 		return s
 	}
@@ -433,7 +447,7 @@ func discEntry(root *os.Root, name string) (fs.FileInfo, error) {
 		}
 		return nil, fmt.Errorf("%s on this disc is a symbolic link (-> %s); a disc brb wrote "+
 			"carries no links at its own names, so this one was mastered by hand or by somebody "+
-			"else, and reading through it would take a file that is not on the disc", name, target)
+			"else, and reading through it would take a file that is not on the disc", escapeLine(name), escapeLine(target))
 	}
 	return fi, nil
 }
@@ -515,7 +529,7 @@ func (o Options) withoutStagingNames(names []string) []string {
 	for _, name := range names {
 		if stagingOwnName(name) {
 			o.UI.Warn("%s on this disc has a name staging keeps for its own bookkeeping, and no disc brb wrote "+
-				"carries one in %s/ — not staging it", name, dataDir)
+				"carries one in %s/ — not staging it", escapeLine(name), dataDir)
 			continue
 		}
 		out = append(out, name)
@@ -565,13 +579,14 @@ func discSidecarSum(root *os.Root, mp, name string) (string, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", nil
 	case err != nil:
-		return "", fmt.Errorf("%v; %s cannot be checked against it", err, name)
+		return "", fmt.Errorf("%s; %s cannot be checked against it", escapeLine(err.Error()), escapeLine(name))
 	case !fi.Mode().IsRegular():
 		return "", nil
 	}
 	want, ok, err := recordedSum(filepath.Join(mp, rel), name, "")
 	if err != nil {
-		return "", fmt.Errorf("%s%s on this disc is damaged, so %s cannot be checked against it either", name, sumExt, name)
+		escaped := escapeLine(name)
+		return "", fmt.Errorf("%s%s on this disc is damaged, so %s cannot be checked against it either", escaped, sumExt, escaped)
 	}
 	if !ok {
 		return "", nil
@@ -626,7 +641,7 @@ func (o Options) ingestFile(ctx context.Context, src, dst, want string) (staged 
 // outvote the verified bytes on the next ingest.
 func (o Options) removeStaleMapfile(dst string) {
 	if err := os.Remove(dst + mapfileExt); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		o.UI.Warn("could not remove %s: %v", dst+mapfileExt, err)
+		o.UI.Warn("could not remove %s: %v", escapeLine(dst+mapfileExt), err)
 	}
 }
 
@@ -711,7 +726,7 @@ func (o Options) reconcileExisting(ctx context.Context, src, dst, want string) (
 		// Neither copy can be judged without a recorded hash, so keep both: the
 		// disc's version is staged under the .copy name par2 combines from.
 		alt := altCopyName(dst)
-		o.UI.Step("ingesting this disc's copy as %s for par2 to combine during 'brb restore'", filepath.Base(alt))
+		o.UI.Step("ingesting this disc's copy as %s for par2 to combine during 'brb restore'", escapeLine(filepath.Base(alt)))
 		sum, err := o.copyRobustly(ctx, src, alt)
 		if err != nil {
 			return true, err
@@ -724,12 +739,12 @@ func (o Options) reconcileExisting(ctx context.Context, src, dst, want string) (
 		} else if same != "" {
 			o.removeUnverified(alt)
 			o.removeStaleMapfile(alt)
-			o.UI.Step("this disc's copy of %s is byte for byte %s, staged from an earlier read, so it was not kept a second time", name, same)
+			o.UI.Step("this disc's copy of %s is byte for byte %s, staged from an earlier read, so it was not kept a second time", name, escapeLine(same))
 			return false, nil
 		}
 		return true, nil
 	}
-	o.UI.Step("delete %s and ingest this disc again if you want the disc's copy instead", dst)
+	o.UI.Step("delete %s and ingest this disc again if you want the disc's copy instead", escapeLine(dst))
 	return false, nil
 }
 
@@ -1050,7 +1065,7 @@ func (o Options) replaceOrKeepBoth(ctx context.Context, src, dst, want, have str
 		if errors.Is(err, ErrIncompleteCopy) && isImageName(dst) {
 			// The salvage — and its map file — stay under the .copy name: zeros
 			// and all, it is more raw material for par2.
-			o.UI.Step("keeping the partial copy as %s for par2 to combine during 'brb restore'", filepath.Base(alt))
+			o.UI.Step("keeping the partial copy as %s for par2 to combine during 'brb restore'", escapeLine(filepath.Base(alt)))
 			return true, err
 		}
 		o.removeUnverified(alt)

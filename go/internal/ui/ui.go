@@ -212,10 +212,22 @@ func ShellWord(s string) string {
 	if s == "" {
 		return "''"
 	}
-	if strings.IndexFunc(s, func(r rune) bool { return !bareShellRune(r) }) < 0 {
+	if !strings.HasPrefix(s, "-") && strings.IndexFunc(s, func(r rune) bool { return !bareShellRune(r) }) < 0 {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ShellPath renders a filesystem path as one shell word that no command can
+// mistake for an option: a relative path beginning with "-" is prefixed with
+// "./" before [ShellWord], so pasted commands like "umount ./-a" or
+// "rm -rf ./-staging" treat it as a path operand rather than flags. Normal
+// absolute and non-dash paths render identically to [ShellWord].
+func ShellPath(p string) string {
+	if strings.HasPrefix(p, "-") {
+		return ShellWord("./" + p)
+	}
+	return ShellWord(p)
 }
 
 // bareShellRune reports whether r can stand unquoted in a shell word for both

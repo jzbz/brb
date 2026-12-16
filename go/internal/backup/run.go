@@ -1765,7 +1765,7 @@ func (r *runner) finish(total int) {
 	r.p.Raw("")
 	// One shell word whatever STAGING holds: this is pasted, and a staging path
 	// with a space in it would otherwise reach rm as two operands.
-	r.p.Raw("  Then wipe staging:  rm -rf %s", ui.ShellWord(r.cfg.Staging))
+	r.p.Raw("  Then wipe staging:  rm -rf %s", ui.ShellPath(r.cfg.Staging))
 	r.p.Raw("")
 }
 

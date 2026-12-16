@@ -137,7 +137,7 @@ func copyStream(ctx context.Context, src, dst string, prog io.Writer) (string, e
 // needs it — but a *CopyProblem is returned so no caller can mistake the result
 // for a faithful copy.
 func (o Options) copyRobustly(ctx context.Context, src, dst string) (string, error) {
-	name := filepath.Base(dst)
+	name := escapeLine(filepath.Base(dst))
 	var total int64
 	if st, err := os.Stat(src); err == nil {
 		total = st.Size()
@@ -157,7 +157,7 @@ func (o Options) copyRobustly(ctx context.Context, src, dst string) (string, err
 		return "", fmt.Errorf("restore: copying %s: %w", name, err)
 	}
 
-	o.UI.Warn("read error on %s: %v", name, re.err)
+	o.UI.Warn("read error on %s: %s", name, escapeLine(re.err.Error()))
 	dd := o.Tools.Get(tools.Ddrescue)
 	if !dd.Found {
 		o.UI.Warn("install gddrescue (ddrescue) to salvage partially readable discs")

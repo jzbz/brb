@@ -516,18 +516,28 @@ secure_dir() {
     || die "could not secure $(esc_str "$d"), which will hold plaintext — fix its permissions, or point STAGING at a directory you own"
 }
 
+# Render a filesystem path as one shell word that no command can mistake for an
+# option: a relative path beginning with "-" is prefixed with "./" before %q,
+# matching ui.ShellPath in go/internal/ui/ui.go.
+shell_path() {
+  local p="$1"
+  if [[ "$p" == -* ]]; then p="./$p"; fi
+  printf '%q' "$p"
+}
+
 # What to do about a staging directory somebody else owns. Under sudo the
 # likeliest story is a directory the operator made earlier without it, in which
 # case chown is the fix; otherwise the fix is a directory of one's own. Mirrors
 # ownershipAdvice in go/internal/fsx/staging.go.
 #
-# The chown is pasted as root, so DIR goes into it through %q, as one shell
-# word: bare, a STAGING with a space in it hands chown -R the existing directory
-# before the space as well. %q spells control bytes as $'...' escapes, so it
-# keeps the terminal safety esc_str gave this line.
+# The chown is pasted as root, so DIR goes into it through shell_path, as one
+# shell word: bare, a STAGING with a space in it hands chown -R the existing
+# directory before the space as well, and a leading dash becomes flags. %q
+# spells control bytes as $'...' escapes, so it keeps the terminal safety
+# esc_str gave this line.
 ownership_advice() {  # ownership_advice DIR OWNER-UID
   if (( EUID == 0 )); then
-    printf 'chown -R root %s if it is yours, or point STAGING at a directory root owns' "$(printf '%q' "$1")"
+    printf 'chown -R root %s if it is yours, or point STAGING at a directory root owns' "$(shell_path "$1")"
   elif (( $2 == 0 )); then
     printf 'run this command as root, or point STAGING at a directory you own'
   else
@@ -647,7 +657,7 @@ warn_staging_volatile() {
       warn "$STAGING is under systemd-tmpfiles cleanup (/var/tmp: 30 days, /tmp: 10 days)"
       warn "a slow restore can lose ingested images there; prefer a dedicated path:"
       warn "  STAGING=/srv/brb-staging   (ideally on an encrypted volume)"
-      warn "or exclude it:  printf 'x %s\\n' $(printf '%q' "$STAGING") | sudo tee /etc/tmpfiles.d/brb.conf"
+      warn "or exclude it:  printf 'x %s\\n' $(shell_path "$STAGING") | sudo tee /etc/tmpfiles.d/brb.conf"
       ;;
   esac
 }
@@ -3228,7 +3238,7 @@ $(ok "$closing: $dest")
 
   $RESTORE_DIR holds decrypted (plaintext) images: every one of them with
   KEEP_IMAGES=1, otherwise only what a failed run left behind.
-  Remove them when done:  rm -rf $(printf '%q' "$RESTORE_DIR")
+  Remove them when done:  rm -rf $(shell_path "$RESTORE_DIR")
 
 EOF
 }
@@ -3289,7 +3299,7 @@ cmd_mount() {
   # "--", so a mount point with a leading dash is not read as options.
   mount -o loop,ro,nosuid,nodev -- "$img" "$mp" || die "mount failed"
   ok "disc $n mounted read-only at $mp"
-  step "unmount with: umount $(printf '%q' "$mp")"
+  step "unmount with: umount $(shell_path "$mp")"
 }
 
 # Render C0 control bytes, DEL and the C1 controls visibly, sparing the tab that

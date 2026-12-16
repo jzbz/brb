@@ -177,7 +177,7 @@ TYPICAL RUN
   brb verify-disc 1
   brb restore /tmp/testrestore   # once, before you trust the set
   rm -rf %s
-`, ui.ShellWord(show(cfg.Staging)))
+`, ui.ShellPath(show(cfg.Staging)))
 }
 
 // helpEscaper decides how the values in the listing are rendered, by where the

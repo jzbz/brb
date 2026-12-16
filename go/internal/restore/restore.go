@@ -172,7 +172,7 @@ func (o Options) sidecarRepairHint(disc int) string {
 	encDir := o.dirs().Enc
 	var where []string
 	for _, nm := range stagedSidecarSets(encDir, disc) {
-		where = append(where, fmt.Sprintf("par2 repair -- %s in %s", nm, encDir))
+		where = append(where, fmt.Sprintf("par2 repair -- %s in %s", escapeLine(nm), encDir))
 	}
 	from := "the disc"
 	if disc > 0 {

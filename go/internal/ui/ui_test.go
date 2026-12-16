@@ -503,6 +503,9 @@ func TestShellWord(t *testing.T) {
 		{"tab\there", "'tab\there'"},
 		{"esc\x1bhere", "'esc\x1bhere'"},
 		{"é", "'é'"},
+		{"-a", "'-a'"},
+		{"--flag", "'--flag'"},
+		{"-", "'-'"},
 	}
 	for _, tc := range tests {
 		if got := ShellWord(tc.in); got != tc.want {
@@ -512,9 +515,31 @@ func TestShellWord(t *testing.T) {
 	// Visible leaves the quoting alone, so the order the two are applied in
 	// does not matter: a control byte is spelled out inside the quotes either
 	// way.
-	for _, s := range []string{"a b\x1b[2J", "it's\x07", "/x/\xc2\x9by"} {
+	for _, s := range []string{"a b\x1b[2J", "it's\x07", "/x/\xc2\x9by", "-a\x1b[2J"} {
 		if a, b := ShellWord(Visible(s)), Visible(ShellWord(s)); a != b {
 			t.Errorf("ShellWord(Visible(%q)) = %q but Visible(ShellWord(%q)) = %q", s, a, s, b)
+		}
+	}
+}
+
+// TestShellPath pins that a relative path beginning with a dash is prefixed
+// with "./" so pasted commands (umount, rm -rf, chmod, chown) cannot parse it
+// as options, while normal paths remain byte-identical to ShellWord.
+func TestShellPath(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"-a", "./-a"},
+		{"--force", "./--force"},
+		{"-", "./-"},
+		{"-a b", "'./-a b'"},
+		{"-a'b", `'./-a'\''b'`},
+		{"/mnt/disc1", "/mnt/disc1"},
+		{"/srv/My Staging", "'/srv/My Staging'"},
+		{"mnt/disc1", "mnt/disc1"},
+		{"", "''"},
+	}
+	for _, tc := range tests {
+		if got := ShellPath(tc.in); got != tc.want {
+			t.Errorf("ShellPath(%q) = %s, want %s", tc.in, got, tc.want)
 		}
 	}
 }

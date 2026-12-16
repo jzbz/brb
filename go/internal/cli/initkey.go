@@ -146,7 +146,7 @@ func prepareKeyDir(keyDir string, p *ui.Printer) error {
 	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
 		p.Warn("%s is accessible to others (mode %04o); the identity written into it is 0400, but the directory is not brb's to lock down",
 			keyDir, perm)
-		p.Step("tighten it yourself if nothing else needs it: chmod 700 %s", ui.ShellWord(keyDir))
+		p.Step("tighten it yourself if nothing else needs it: chmod 700 %s", ui.ShellPath(keyDir))
 	}
 	return nil
 }

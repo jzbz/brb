@@ -210,10 +210,10 @@ func ownershipAdvice(dir string, owner int) string {
 			if uid, err := strconv.Atoi(sudo); err == nil && uid == owner {
 				return fmt.Sprintf("that is the account you ran sudo from, and a root run must not write "+
 					"plaintext where it can be replaced from below: chown -R root %s to hand the tree to "+
-					"this run, or point STAGING at a directory root owns", ui.ShellWord(dir))
+					"this run, or point STAGING at a directory root owns", ui.ShellPath(dir))
 			}
 		}
-		return fmt.Sprintf("chown -R root %s if it is yours, or point STAGING at a directory root owns", ui.ShellWord(dir))
+		return fmt.Sprintf("chown -R root %s if it is yours, or point STAGING at a directory root owns", ui.ShellPath(dir))
 	}
 	if owner == 0 {
 		return "run this command as root, or point STAGING at a directory you own"
