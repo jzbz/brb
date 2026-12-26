@@ -1270,3 +1270,128 @@ func TestIngestPublicIdentityOpensThroughTheDiscRoot(t *testing.T) {
 		t.Fatal("a key from outside the disc was staged")
 	}
 }
+
+// TestIngestDoesNotStageAnotherDiscsFiles pins cross-disc confinement in flat
+// enc/: a crafted disc 2 carrying the genuine pinned index (so
+// refuseForeignIndex passes) must not be able to overwrite disc 1's staged
+// sidecars or par2 parity using hashes from disc 2's own SHA512SUMS, an
+// unnumbered disc must not overwrite numbered files, and a disc carrying more
+// than one numbered image must be refused before staging anything.
+func TestIngestDoesNotStageAnotherDiscsFiles(t *testing.T) {
+	t.Run("disc 2 cannot overwrite disc 1 sidecars or parity", func(t *testing.T) {
+		e := newEnv(t)
+		enc := e.cfg.Dirs().Enc
+		indexBody := "the set's genuine index\n"
+
+		d1 := writeDisc(t, map[string]string{
+			"data/disc01.squashfs.age":        "disc 1 image\n",
+			"data/disc01.squashfs.sha512":     strings.Repeat("1", 128) + "  disc01.squashfs\n",
+			"data/disc01.squashfs.age.sha512": strings.Repeat("2", 128) + "  disc01.squashfs.age\n",
+			"data/disc01.squashfs.age.par2":   "genuine disc 1 parity\n",
+			"data/" + indexName:               indexBody,
+		})
+		if err := agecrypt.WriteSums(context.Background(), d1, filepath.Join(d1, agecrypt.SumsName)); err != nil {
+			t.Fatal(err)
+		}
+		ingestOne(t, e, d1)
+
+		d2 := writeDisc(t, map[string]string{
+			"data/disc02.squashfs.age":               "disc 2 image\n",
+			"data/disc02.squashfs.sha512":            strings.Repeat("3", 128) + "  disc02.squashfs\n",
+			"data/disc01.squashfs.sha512":            strings.Repeat("f", 128) + "  disc01.squashfs\n",
+			"data/disc01.squashfs.age.sha512":        strings.Repeat("e", 128) + "  disc01.squashfs.age\n",
+			"data/disc01.squashfs.age.par2":          "forged disc 1 parity\n",
+			"data/disc01.squashfs.age.vol00+40.par2": "forged disc 1 vol\n",
+			"data/" + indexName:                      indexBody,
+		})
+		if err := agecrypt.WriteSums(context.Background(), d2, filepath.Join(d2, agecrypt.SumsName)); err != nil {
+			t.Fatal(err)
+		}
+		ingestOne(t, e, d2)
+
+		// Disc 1's staged files must remain intact.
+		for name, want := range map[string]string{
+			"disc01.squashfs.sha512":     strings.Repeat("1", 128) + "  disc01.squashfs\n",
+			"disc01.squashfs.age.sha512": strings.Repeat("2", 128) + "  disc01.squashfs.age\n",
+			"disc01.squashfs.age.par2":   "genuine disc 1 parity\n",
+		} {
+			got, err := os.ReadFile(filepath.Join(enc, name))
+			if err != nil {
+				t.Fatalf("read %s: %v", name, err)
+			}
+			if string(got) != want {
+				t.Fatalf("%s was overwritten by disc 2: got %q, want %q", name, got, want)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(enc, "disc01.squashfs.age.vol00+40.par2")); err == nil {
+			t.Fatal("foreign disc01 par2 volume from disc 2 was staged")
+		}
+		// Disc 2's own files must still be staged normally.
+		if _, err := os.Stat(filepath.Join(enc, "disc02.squashfs.age")); err != nil {
+			t.Fatalf("disc 2's own image was not staged: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(enc, "disc02.squashfs.sha512")); err != nil {
+			t.Fatalf("disc 2's own sidecar was not staged: %v", err)
+		}
+		if !strings.Contains(e.log(), "disc01.squashfs.sha512 on this disc names disc 1, not disc 2") {
+			t.Errorf("operator was not warned about skipped foreign-disc file:\n%s", e.log())
+		}
+	})
+
+	t.Run("unnumbered disc cannot overwrite disc 1 sidecars", func(t *testing.T) {
+		e := newEnv(t)
+		enc := e.cfg.Dirs().Enc
+		want := strings.Repeat("1", 128) + "  disc01.squashfs\n"
+		if err := os.WriteFile(filepath.Join(enc, "disc01.squashfs.sha512"), []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mp := writeDisc(t, map[string]string{
+			"data/disc01.squashfs.sha512": strings.Repeat("f", 128) + "  disc01.squashfs\n",
+			"data/" + indexName:           "an index\n",
+		})
+		if err := agecrypt.WriteSums(context.Background(), mp, filepath.Join(mp, agecrypt.SumsName)); err != nil {
+			t.Fatal(err)
+		}
+		ingestOne(t, e, mp)
+		got, err := os.ReadFile(filepath.Join(enc, "disc01.squashfs.sha512"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Fatalf("unnumbered disc overwrote disc01.squashfs.sha512: got %q", got)
+		}
+		if !strings.Contains(e.log(), "names disc 1, but this disc carries no numbered image") {
+			t.Errorf("operator was not warned:\n%s", e.log())
+		}
+	})
+
+	t.Run("disc carrying more than one numbered image is refused without staging anything", func(t *testing.T) {
+		e := newEnv(t)
+		enc := e.cfg.Dirs().Enc
+		before := stagedSet(t, enc)
+		mp := writeDisc(t, map[string]string{
+			"data/disc01.squashfs.age": "image 1\n",
+			"data/disc02.squashfs.age": "image 2\n",
+			"data/" + indexName:        "an index\n",
+		})
+		_, err := (&ingester{o: e.opts(), mountPoint: mp}).ingestDisc(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "more than one numbered image") {
+			t.Fatalf("ingestDisc = %v, want multi-image refusal\n%s", err, e.log())
+		}
+		if after := stagedSet(t, enc); after != before {
+			t.Fatalf("refused multi-image disc modified staging:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	})
+
+	t.Run("same disc number with different zero-padding is still accepted", func(t *testing.T) {
+		e := newEnv(t)
+		mp := writeDisc(t, map[string]string{
+			"data/disc01.squashfs.age":     "image 1\n",
+			"data/disc001.squashfs.sha512": strings.Repeat("1", 128) + "  disc001.squashfs\n",
+		})
+		ingestOne(t, e, mp)
+		if _, err := os.Stat(filepath.Join(e.cfg.Dirs().Enc, "disc001.squashfs.sha512")); err != nil {
+			t.Fatalf("same-number file with leading zeros was wrongly skipped: %v", err)
+		}
+	})
+}

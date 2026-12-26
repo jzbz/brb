@@ -135,13 +135,19 @@ func (o Options) findMount(ctx context.Context, dev string) string {
 }
 
 // parseProcMounts returns the first mount point of dev in the kernel's mount
-// table, decoding the octal escapes the kernel uses for spaces and tabs.
+// table, decoding the octal escapes the kernel uses for spaces, tabs, newlines
+// and backslashes. Fields are split on literal ASCII spaces: Linux's
+// mangle_path leaves CR, VT, FF and Unicode whitespace such as U+00A0 verbatim,
+// so strings.Fields would cut those paths apart.
 func parseProcMounts(table, dev string) string {
 	if dev == "" {
 		return ""
 	}
 	for _, line := range strings.Split(table, "\n") {
-		f := strings.Fields(line)
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, " ")
 		if len(f) < 2 {
 			continue
 		}
@@ -204,7 +210,7 @@ func (o Options) eject(ctx context.Context) {
 	if dev == "" || !e.Found {
 		return
 	}
-	if _, err := runTool(ctx, e.Path, dev); err != nil {
+	if _, err := runTool(ctx, e.Path, "--", dev); err != nil {
 		o.UI.Step("could not eject %s: %v", dev, err)
 	}
 }

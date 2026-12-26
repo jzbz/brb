@@ -120,10 +120,15 @@ func initKey(cfg *config.Config, p *ui.Printer, rescue bool) error {
 // directory is group- or world-accessible, and told the one command that
 // tightens it, so the decision is theirs.
 func prepareKeyDir(keyDir string, p *ui.Printer) error {
+	lfi, lerr := os.Lstat(keyDir)
+	isLink := lerr == nil && lfi.Mode()&fs.ModeSymlink != 0
 	fi, err := os.Stat(keyDir)
 	created := false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		if isLink {
+			return fmt.Errorf("init-key: %s is a broken symbolic link", keyDir)
+		}
 		if err := os.MkdirAll(keyDir, 0o700); err != nil {
 			return fmt.Errorf("init-key: creating %s: %w", keyDir, err)
 		}
@@ -136,8 +141,11 @@ func prepareKeyDir(keyDir string, p *ui.Printer) error {
 	// A directory made just now is at most 0700 already (the umask only ever
 	// removes bits); the chmod is for the default directory an operator made
 	// themselves with mkdir -p at whatever their umask gave, and it is applied
-	// to both so the two cases cannot drift apart.
-	if created || keyDir == defaultKeyDir() {
+	// to both so the two cases cannot drift apart. A symlink at the default
+	// path points at a directory brb did not create — e.g. a shared key store
+	// or dotfiles tree — so leave its permissions alone and warn below instead
+	// of following the link to chmod its target.
+	if created || (keyDir == defaultKeyDir() && !isLink) {
 		if err := os.Chmod(keyDir, 0o700); err != nil {
 			return fmt.Errorf("init-key: securing %s: %w", keyDir, err)
 		}

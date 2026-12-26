@@ -40,7 +40,7 @@ func readPassphrase(prompt string) (string, error) {
 	// failed prompt is a support call.
 	defer func() { _ = ioctlTermios(fd, syscall.TCSETS, &old) }()
 
-	fmt.Fprint(tty, prompt)
+	fmt.Fprint(tty, formatPassphrasePrompt(prompt))
 	line, err := bufio.NewReader(tty).ReadString('\n')
 	// The operator's Enter was not echoed either; supply the newline so the
 	// next output does not land on the prompt line.

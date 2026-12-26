@@ -65,7 +65,7 @@ func NoCompression(compression string) bool {
 // must supply MkOptions.Files as NUL-delimited stdin and use SourceDir as its
 // working directory.
 func MksquashfsArgs(o MkOptions) []string {
-	a := []string{"-", o.Out, "-cpiostyle0", "-no-progress", "-quiet"}
+	a := []string{"-", safePathArg(o.Out), "-cpiostyle0", "-no-progress", "-quiet"}
 	if o.BlockSize != "" {
 		a = append(a, "-b", o.BlockSize)
 	}
@@ -165,6 +165,16 @@ type ISOOptions struct {
 	Log io.Writer
 }
 
+// safePathArg prefixes a relative path beginning with "-" with "./" so external
+// tools (xorriso, unsquashfs) cannot parse a relative STAGING or output path as
+// an option flag. Absolute and non-dash paths are returned unchanged.
+func safePathArg(p string) string {
+	if strings.HasPrefix(p, "-") {
+		return "./" + p
+	}
+	return p
+}
+
 // MkisofsArgs builds the xorriso argument list for one ISO, excluding the
 // program name.
 //
@@ -182,7 +192,7 @@ func MkisofsArgs(o ISOOptions) []string {
 	if o.Publish != "" {
 		a = append(a, "-p", o.Publish)
 	}
-	return append(a, "-o", o.Out, o.Dir)
+	return append(a, "-o", safePathArg(o.Out), safePathArg(o.Dir))
 }
 
 // CdrecordArgs builds the xorriso argument list for burning one ISO. A speed of
@@ -192,7 +202,7 @@ func CdrecordArgs(dev, iso string, speed int) []string {
 	if speed > 0 {
 		a = append(a, "speed="+strconv.Itoa(speed))
 	}
-	return append(a, "-eject", iso)
+	return append(a, "-eject", safePathArg(iso))
 }
 
 // UnsqOptions describes one unsquashfs extraction.
@@ -233,7 +243,7 @@ type UnsqOptions struct {
 // indistinguishable from a successful extraction. A path is a path here: it
 // came from the operator or from the index, both of which name files literally.
 func UnsquashfsArgs(o UnsqOptions) []string {
-	a := []string{"-d", o.Dest, "-no-progress", "-no-wildcards"}
+	a := []string{"-d", safePathArg(o.Dest), "-no-progress", "-no-wildcards"}
 	if o.Force {
 		a = append(a, "-f")
 	}
@@ -245,7 +255,7 @@ func UnsquashfsArgs(o UnsqOptions) []string {
 	} else {
 		a = append(a, "-no-xattrs")
 	}
-	a = append(a, o.Image)
+	a = append(a, safePathArg(o.Image))
 	return append(a, o.Only...)
 }
 

@@ -980,6 +980,7 @@ func (o Options) decryptVerifying(ctx context.Context, encPath, dst, wantCipher 
 	if err := os.Rename(part, dst); err != nil {
 		return "", fmt.Errorf("restore: renaming %s: %w", part, err)
 	}
+	fsx.SyncDir(filepath.Dir(dst))
 	promoted = true
 	return plainSum, nil
 }

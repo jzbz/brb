@@ -139,6 +139,12 @@ func TestMksquashfsArgs(t *testing.T) {
 			want: []string{"-", "/img/disc01.squashfs", "-cpiostyle0", "-no-progress",
 				"-quiet", "-no-xattrs", "-no-exports", "-comp", "brotli"},
 		},
+		{
+			name: "relative leading-dash output gets ./ prefix",
+			mod:  func(o *MkOptions) { o.Out = "-stage/img/disc01.squashfs" },
+			want: []string{"-", "./-stage/img/disc01.squashfs", "-cpiostyle0", "-no-progress",
+				"-quiet", "-no-xattrs", "-no-exports", "-no-compression"},
+		},
 	}
 
 	for _, tc := range tests {
@@ -247,6 +253,12 @@ func TestMkisofsArgs(t *testing.T) {
 			want: []string{"-as", "mkisofs", "-quiet", "-iso-level", "3", "-r", "-J",
 				"-joliet-long", "-o", "/o.iso", "/d"},
 		},
+		{
+			name: "relative leading-dash staging paths get ./ prefix",
+			o:    ISOOptions{Dir: "-stage/discs/disc01", Out: "-stage/iso/disc01.iso"},
+			want: []string{"-as", "mkisofs", "-quiet", "-iso-level", "3", "-r", "-J",
+				"-joliet-long", "-o", "./-stage/iso/disc01.iso", "./-stage/discs/disc01"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,6 +287,8 @@ func TestCdrecordArgs(t *testing.T) {
 			[]string{"-as", "cdrecord", "-v", "dev=/dev/sr0", "-eject", "/iso/disc01.iso"}},
 		{"negative speed is ignored", "/dev/sr0", "/i.iso", -1,
 			[]string{"-as", "cdrecord", "-v", "dev=/dev/sr0", "-eject", "/i.iso"}},
+		{"relative leading-dash iso gets ./ prefix", "/dev/sr0", "-stage/iso/disc01.iso", 0,
+			[]string{"-as", "cdrecord", "-v", "dev=/dev/sr0", "-eject", "./-stage/iso/disc01.iso"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -321,6 +335,12 @@ func TestUnsquashfsArgs(t *testing.T) {
 			o:    UnsqOptions{Image: "/i.sq", Dest: "/dest", XattrsInclude: "^user."},
 			want: []string{"-d", "/dest", "-no-progress", "-no-wildcards", "-no-xattrs", "/i.sq"},
 		},
+		{
+			name: "relative leading-dash image and dest get ./ prefix while Only stays literal",
+			o:    UnsqOptions{Image: "-stage/restore/disc01.squashfs", Dest: "-dest", Only: []string{"-file.txt"}},
+			want: []string{"-d", "./-dest", "-no-progress", "-no-wildcards", "-no-xattrs",
+				"./-stage/restore/disc01.squashfs", "-file.txt"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -328,7 +348,7 @@ func TestUnsquashfsArgs(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("UnsquashfsArgs()\n got %q\nwant %q", got, tc.want)
 			}
-			img := slices.Index(got, tc.o.Image)
+			img := slices.Index(got, safePathArg(tc.o.Image))
 			for _, only := range tc.o.Only {
 				if slices.Index(got, only) < img {
 					t.Errorf("extraction path %q precedes the image in %q", only, got)

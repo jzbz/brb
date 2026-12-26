@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -318,6 +319,57 @@ func TestEscapingWriterKeepsEverythingUntilClose(t *testing.T) {
 	}
 }
 
+// TestEscapingWriterBoundsLongLinesAndPreservesUTF8 pins the cap on e.part so
+// a newline-free stream cannot grow memory without bound, while ensuring a
+// multi-byte UTF-8 sequence (including UTF-8 C1 0xC2 0x9B) straddling the
+// flush boundary is never split across two escapeControls passes.
+func TestEscapingWriterBoundsLongLinesAndPreservesUTF8(t *testing.T) {
+	// Place a UTF-8 C1 CSI (\u009b = 0xc2 0x9b) and a 3-byte rune ('日') right
+	// across the escapingWriterMaxPart boundary with no newlines anywhere.
+	prefix := strings.Repeat("a", escapingWriterMaxPart-1)
+	mid := "\u009b" + strings.Repeat("b", escapingWriterMaxPart-2) + "日"
+	tail := strings.Repeat("c", escapingWriterMaxPart)
+	body := prefix + mid + tail
+
+	var out bytes.Buffer
+	w := newEscapingWriter(&out)
+	const chunk = 16 << 10
+	for i := 0; i < len(body); i += chunk {
+		end := min(i+chunk, len(body))
+		if _, err := w.Write([]byte(body[i:end])); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if len(w.part) >= escapingWriterMaxPart {
+			t.Fatalf("e.part grew to %d bytes (limit %d)", len(w.part), escapingWriterMaxPart)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	want := prefix + `\xc2\x9b` + strings.Repeat("b", escapingWriterMaxPart-2) + "日" + tail
+	if got := out.String(); got != want {
+		t.Fatalf("output mismatch (got %d bytes, want %d bytes)", len(got), len(want))
+	}
+}
+
+func TestFormatPassphrasePromptEscapesControls(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, want string
+	}{
+		{"plain prompt", "enter the passphrase for rescue-identity.txt.age: ", "enter the passphrase for rescue-identity.txt.age: "},
+		{"C0 ESC and BEL", "enter for key\x1b]0;spoof\x07.age: ", `enter for key\x1b]0;spoof\x07.age: `},
+		{"UTF-8 C1 CSI", "enter for key\u009b2J.age: ", `enter for key\xc2\x9b2J.age: `},
+		{"raw 8-bit C1 CSI", "enter for key\x9b2J.age: ", `enter for key\x9b2J.age: `},
+		{"newline and CR stay on one line", "enter for a\nb\rc.age: ", `enter for a\nb\rc.age: `},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatPassphrasePrompt(tc.in); got != tc.want {
+				t.Fatalf("formatPassphrasePrompt(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMapfileMissing(t *testing.T) {
 	const complete = `# Mapfile. Created by GNU ddrescue version 1.27
 # Command line: ddrescue -n /dev/sr0 out map
@@ -354,6 +406,13 @@ func TestMapfileMissing(t *testing.T) {
 			text:  "0\t4096\t+\n4096\t512\t-\n",
 			write: true,
 			want:  512,
+			ok:    true,
+		},
+		{
+			name:  "overflowing sizes saturate instead of wrapping negative",
+			text:  "0x0 0x7000000000000000 -\n0x7000000000000000 0x7000000000000000 -\n",
+			write: true,
+			want:  math.MaxInt64,
 			ok:    true,
 		},
 	}
@@ -644,17 +703,22 @@ func TestDdrescueSalvageIsJudgedByTheResultNotTheExitStatus(t *testing.T) {
 }
 
 func TestParseProcMounts(t *testing.T) {
-	const table = `proc /proc proc rw,nosuid 0 0
-/dev/sda1 / ext4 rw,relatime 0 0
-/dev/sr0 /run/media/jz/BACKUP_01_OF_03 iso9660 ro,nosuid 0 0
-/dev/sdb1 /mnt/with\040space vfat rw 0 0
-`
+	const table = "proc /proc proc rw,nosuid 0 0\n" +
+		"/dev/sda1 / ext4 rw,relatime 0 0\n" +
+		"/dev/sr0 /run/media/jz/BACKUP_01_OF_03 iso9660 ro,nosuid 0 0\n" +
+		`/dev/sdb1 /mnt/with\040space vfat rw 0 0` + "\n" +
+		"/dev/sr2 /run/media/jz/A\u00a0B iso9660 ro 0 0\n" +
+		"/dev/sr3 /run/media/jz/C\u202fD\rE iso9660 ro 0 0\n" +
+		"/dev/a\u00a0b /run/media/jz/devnbsp iso9660 ro 0 0\n"
 	tests := []struct {
 		dev, want string
 	}{
 		{"/dev/sr0", "/run/media/jz/BACKUP_01_OF_03"},
 		{"/dev/sda1", "/"},
 		{"/dev/sdb1", "/mnt/with space"},
+		{"/dev/sr2", "/run/media/jz/A\u00a0B"},
+		{"/dev/sr3", "/run/media/jz/C\u202fD\rE"},
+		{"/dev/a\u00a0b", "/run/media/jz/devnbsp"},
 		{"/dev/sr1", ""},
 		{"", ""},
 	}

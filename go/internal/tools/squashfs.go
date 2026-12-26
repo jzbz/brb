@@ -254,7 +254,7 @@ func (s *Set) ImageStats(ctx context.Context, image string) (string, error) {
 	if err := run(ctx, runSpec{
 		name:   Unsquashfs,
 		path:   path,
-		args:   []string{"-s", image},
+		args:   []string{"-s", safePathArg(image)},
 		stdout: buf,
 	}); err != nil {
 		// The overflow first: it is why the run failed (the child died of the
@@ -332,7 +332,7 @@ func (s *Set) listing(ctx context.Context, flag, image string, w io.Writer) erro
 	return run(ctx, runSpec{
 		name:   Unsquashfs,
 		path:   path,
-		args:   []string{flag, image},
+		args:   []string{flag, safePathArg(image)},
 		stdout: w,
 	})
 }

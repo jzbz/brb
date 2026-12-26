@@ -217,6 +217,19 @@ func (ig *ingester) ingestDisc(ctx context.Context) (staged bool, err error) {
 		return false, fmt.Errorf("restore: %s is empty", data)
 	}
 	names = o.withoutStagingNames(names)
+	// No disc brb wrote carries more than one numbered image. Refusing a disc
+	// that does — before anything is written — keeps a crafted disc from
+	// smuggling a second disc's image beside its own (where the sorted scan
+	// below would otherwise pick the lower disc number and stage over it).
+	if imgs := numberedImagesOfDataFiles(names); len(imgs) > 1 {
+		escaped := make([]string, len(imgs))
+		for i, nm := range imgs {
+			escaped[i] = escapeLine(nm)
+		}
+		return false, fmt.Errorf("restore: %s carries more than one numbered image (%s); "+
+			"a disc brb wrote holds one image — refusing to stage anything from it",
+			escapeLine(mp), strings.Join(escaped, ", "))
+	}
 
 	// HL-5: the sidecar parity is the one thing on a disc whose name is the same
 	// on every disc of the set, so it needs the disc number to survive being
@@ -226,6 +239,7 @@ func (ig *ingester) ingestDisc(ctx context.Context) (staged bool, err error) {
 		o.UI.Warn("%s carries no numbered image, so its %s is staged under the flat name and another disc's may already be there",
 			mp, sidecarsPar2)
 	}
+	names = o.withoutForeignDiscNames(names, disc)
 
 	// eject failures are deliberately silent, and a desktop can re-mount the
 	// disc that never left the tray. The operator believes they swapped discs;
@@ -383,6 +397,30 @@ func discOfDataFiles(names []string) int {
 	return 0
 }
 
+// numberedImagesOfDataFiles lists every numbered image ("discNN.squashfs.age")
+// present in a disc's data/ directory. A genuine disc carries at most one.
+func numberedImagesOfDataFiles(names []string) []string {
+	var out []string
+	for _, nm := range names {
+		if _, ok := disc.NumberOf(nm, ".squashfs"+ageExt); ok {
+			out = append(out, nm)
+		}
+	}
+	return out
+}
+
+// dataFileDiscNumber returns the positive disc number named by a per-disc file
+// in data/ ("discNN.squashfs.sha512", "discNN.squashfs.age.par2", etc.), using
+// the same digit and range grammar as [disc.NumberOf]. Shared files
+// (index.tsv.gz.age*, sidecars*.par2) and non-numbered names return (0, false).
+func dataFileDiscNumber(name string) (int, bool) {
+	dot := strings.IndexByte(name, '.')
+	if dot <= len("disc") {
+		return 0, false
+	}
+	return disc.NumberOf(name, name[dot:])
+}
+
 var lineEscaper = strings.NewReplacer("\n", `\n`, "\r", `\r`)
 
 // escapeLine keeps an untrusted on-disc name or symlink target on one line so
@@ -533,6 +571,32 @@ func (o Options) withoutStagingNames(names []string) []string {
 			continue
 		}
 		out = append(out, name)
+	}
+	return out
+}
+
+// withoutForeignDiscNames drops any per-disc file in data/ whose disc number
+// disagrees with the disc being ingested. Every disc writes its own numbered
+// files into one flat enc/ directory, so without this a crafted disc 2 (holding
+// the genuine pinned index so refuseForeignIndex passes) could include
+// disc01.squashfs.sha512 or disc01.squashfs.age.par2 attested by disc 2's own
+// SHA512SUMS and overwrite disc 1's staged sidecars or parity. brb.sh applies
+// the same filter with the same warning.
+func (o Options) withoutForeignDiscNames(names []string, discNum int) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		n, ok := dataFileDiscNumber(name)
+		if !ok || n == discNum {
+			out = append(out, name)
+			continue
+		}
+		if discNum > 0 {
+			o.UI.Warn("%s on this disc names disc %d, not disc %d — no disc brb wrote carries another disc's files in %s/, so not staging it",
+				escapeLine(name), n, discNum, dataDir)
+		} else {
+			o.UI.Warn("%s on this disc names disc %d, but this disc carries no numbered image — not staging it",
+				escapeLine(name), n)
+		}
 	}
 	return out
 }
@@ -1076,6 +1140,7 @@ func (o Options) replaceOrKeepBoth(ctx context.Context, src, dst, want, have str
 		if err := os.Rename(alt, dst); err != nil {
 			return true, fmt.Errorf("restore: replacing %s: %w", dst, err)
 		}
+		fsx.SyncDir(filepath.Dir(dst))
 		o.removeStaleMapfile(dst)
 		o.UI.Step("replaced the staged %s with this disc's verified copy", name)
 		return true, nil
@@ -1399,6 +1464,7 @@ func writeStagedFile(dst string, body []byte, mode os.FileMode) error {
 		os.Remove(part)
 		return fmt.Errorf("renaming %s: %w", part, err)
 	}
+	fsx.SyncDir(filepath.Dir(dst))
 	return nil
 }
 

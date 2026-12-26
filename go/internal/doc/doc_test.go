@@ -770,6 +770,54 @@ func TestRenderManifestRecordsALevelOnlyWhenTheCompressorTookOne(t *testing.T) {
 	}
 }
 
+func TestRenderManifestEncryptionFollowsRecipientKind(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		recipients []string
+		want       string
+	}{
+		{
+			name:       "classic X25519 recipients",
+			recipients: []string{"age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsjhnrt"},
+			want:       "encryption      : age, X25519 recipients",
+		},
+		{
+			name:       "post-quantum hybrid recipients",
+			recipients: []string{"age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"},
+			want:       "encryption      : age, hybrid post-quantum (ML-KEM-768 + X25519) recipients",
+		},
+		{
+			name:       "no recipients falls back to generic label",
+			recipients: nil,
+			want:       "encryption      : age recipients",
+		},
+		{
+			name: "mixed recipient kinds fall back to generic label",
+			recipients: []string{
+				"age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsjhnrt",
+				"age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+			},
+			want: "encryption      : age recipients",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := sampleManifest()
+			d.Recipients = tt.recipients
+			out := RenderManifest(d)
+			var got string
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(line, "encryption ") {
+					got = line
+					break
+				}
+			}
+			if got != tt.want {
+				t.Errorf("encryption line = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // Parity over the small files is best-effort: protectSidecars warns and the
 // disc is written anyway. A README that names sidecars.par2 on such a disc
 // sends a restorer after a file that was never burned, and unlike a code defect

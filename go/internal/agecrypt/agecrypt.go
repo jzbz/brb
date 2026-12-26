@@ -322,12 +322,14 @@ func writeIdentityFile(path string, id *age.X25519Identity, mode os.FileMode) (e
 	if _, err := f.WriteString(body); err != nil {
 		return fmt.Errorf("agecrypt: write identity file %s: %w", path, err)
 	}
+	// The mode passed to OpenFile is masked by the umask; force it on the open
+	// descriptor rather than by path so a concurrent replace in a shared
+	// directory cannot redirect the chmod through a symlink.
+	if err := f.Chmod(mode); err != nil {
+		return fmt.Errorf("agecrypt: chmod identity file %s: %w", path, err)
+	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("agecrypt: sync identity file %s: %w", path, err)
-	}
-	// The mode passed to OpenFile is masked by the umask; force it.
-	if err := os.Chmod(path, mode); err != nil {
-		return fmt.Errorf("agecrypt: chmod identity file %s: %w", path, err)
 	}
 	syncAncestors(path)
 	return nil
@@ -391,12 +393,14 @@ func WriteEncryptedIdentityFile(path string, id *age.X25519Identity, passphrase 
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("agecrypt: finish identity file %s: %w", path, err)
 	}
+	// The mode passed to OpenFile is masked by the umask; force it on the open
+	// descriptor rather than by path so a concurrent replace in a shared
+	// directory cannot redirect the chmod through a symlink.
+	if err := f.Chmod(0o400); err != nil {
+		return fmt.Errorf("agecrypt: chmod identity file %s: %w", path, err)
+	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("agecrypt: sync identity file %s: %w", path, err)
-	}
-	// The mode passed to OpenFile is masked by the umask; force it.
-	if err := os.Chmod(path, 0o400); err != nil {
-		return fmt.Errorf("agecrypt: chmod identity file %s: %w", path, err)
 	}
 	syncAncestors(path)
 	return nil

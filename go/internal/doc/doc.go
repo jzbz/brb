@@ -313,7 +313,35 @@ type manifestDisc struct {
 // manifestView is the value handed to the manifest template.
 type manifestView struct {
 	ManifestData
-	Discs []manifestDisc
+	Encryption string
+	Discs      []manifestDisc
+}
+
+// manifestEncryption describes the age recipient kind recorded in MANIFEST.txt.
+// brb forbids mixing classic (age1...) and hybrid post-quantum (age1pq1...)
+// recipients in one set, so a non-empty list has one kind; deriving the label
+// from the actual keys avoids stamping "X25519 recipients" onto permanent
+// metadata for a post-quantum set.
+func manifestEncryption(recipients []string) string {
+	var hasClassic, hasPQ, hasOther bool
+	for _, r := range recipients {
+		switch {
+		case strings.HasPrefix(r, "age1pq1"):
+			hasPQ = true
+		case strings.HasPrefix(r, "age1"):
+			hasClassic = true
+		case r != "":
+			hasOther = true
+		}
+	}
+	switch {
+	case hasPQ && !hasClassic && !hasOther:
+		return "age, hybrid post-quantum (ML-KEM-768 + X25519) recipients"
+	case hasClassic && !hasPQ && !hasOther:
+		return "age, X25519 recipients"
+	default:
+		return "age recipients"
+	}
 }
 
 // parsedTemplates parses both templates once, on first use. It is a
@@ -384,6 +412,7 @@ func RenderDiscREADME(d DiscData) string {
 func RenderManifest(d ManifestData) string {
 	return render("manifest", manifestView{
 		ManifestData: d,
+		Encryption:   manifestEncryption(d.Recipients),
 		Discs:        manifestDiscs(d),
 	})
 }

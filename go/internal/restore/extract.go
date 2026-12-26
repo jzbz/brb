@@ -1442,6 +1442,13 @@ func escapeControls(s string) string {
 // is a chunk of the child's own pipe writes, so the operator sees the listing
 // arrive at the same moments they did before; what goes is the syscall per
 // line, not the streaming.
+// escapingWriterMaxPart caps the trailing partial line held in memory by
+// escapingWriter, matching the bounded-buffer discipline of stepWriter and
+// tools.lineWriter so a tool emitting megabytes with no newline cannot grow
+// e.part without bound. 64 KiB is well above PATH_MAX, so normal unsquashfs
+// lines are still processed whole.
+const escapingWriterMaxPart = 64 << 10
+
 type escapingWriter struct {
 	w    *bufio.Writer
 	part []byte
@@ -1454,7 +1461,41 @@ func newEscapingWriter(w io.Writer) *escapingWriter {
 	return &escapingWriter{w: bufio.NewWriterSize(w, 32<<10)}
 }
 
-// Write implements io.Writer over whole lines.
+func (e *escapingWriter) writeChunk(raw []byte) error {
+	// A string only for the lines that need one: this runs once per entry
+	// in a listing that can hold a million of them, and the discipline the
+	// index path states at filterIndex applies here just as much.
+	if needsEscaping(raw) {
+		_, err := e.w.WriteString(escapeControls(string(raw)))
+		return err
+	}
+	_, err := e.w.Write(raw)
+	return err
+}
+
+// utf8SafeCut returns the largest prefix length of b that does not end inside
+// an incomplete multi-byte UTF-8 sequence, so flushing mid-line never splits a
+// UTF-8 C1 control (0xC2 0x80..0x9F) or multi-byte rune across two
+// escapeControls passes.
+func utf8SafeCut(b []byte) int {
+	n := len(b)
+	for back := 1; back < utf8.UTFMax && back <= n; back++ {
+		c := b[n-back]
+		if c < 0x80 {
+			return n
+		}
+		if c&0xc0 == 0xc0 {
+			if utf8.FullRune(b[n-back:]) {
+				return n
+			}
+			return n - back
+		}
+	}
+	return n
+}
+
+// Write implements io.Writer over whole lines, flushing bounded chunks when a
+// stream exceeds escapingWriterMaxPart without a newline.
 func (e *escapingWriter) Write(b []byte) (int, error) {
 	e.part = append(e.part, b...)
 	for {
@@ -1464,18 +1505,25 @@ func (e *escapingWriter) Write(b []byte) (int, error) {
 		}
 		raw := e.part[:i]
 		e.part = e.part[i+1:]
-		// A string only for the lines that need one: this runs once per entry
-		// in a listing that can hold a million of them, and the discipline the
-		// index path states at filterIndex applies here just as much.
-		if needsEscaping(raw) {
-			if _, err := e.w.WriteString(escapeControls(string(raw))); err != nil {
-				return len(b), err
-			}
-		} else if _, err := e.w.Write(raw); err != nil {
+		if err := e.writeChunk(raw); err != nil {
 			return len(b), err
 		}
 		if err := e.w.WriteByte('\n'); err != nil {
 			return len(b), err
+		}
+	}
+	if len(e.part) == 0 {
+		e.part = e.part[:0]
+		return len(b), nil
+	}
+	if len(e.part) >= escapingWriterMaxPart {
+		cut := utf8SafeCut(e.part)
+		if cut > 0 {
+			if err := e.writeChunk(e.part[:cut]); err != nil {
+				return len(b), err
+			}
+			rem := copy(e.part, e.part[cut:])
+			e.part = e.part[:rem]
 		}
 	}
 	return len(b), nil

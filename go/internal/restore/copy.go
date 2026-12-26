@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -126,6 +127,7 @@ func copyStream(ctx context.Context, src, dst string, prog io.Writer) (string, e
 	if err := os.Rename(part, dst); err != nil {
 		return "", fmt.Errorf("renaming %s: %w", part, err)
 	}
+	fsx.SyncDir(filepath.Dir(dst))
 	ok = true
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -238,6 +240,7 @@ func (o Options) ddrescueInto(ctx context.Context, bin, src, out, mapfile, dst s
 		if err := os.Rename(out, dst); err != nil {
 			return 0, fmt.Errorf("restore: renaming %s: %w", out, err)
 		}
+		fsx.SyncDir(filepath.Dir(dst))
 	}
 	if missing == 0 {
 		if err := os.Remove(mapfile); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -346,7 +349,11 @@ func mapfileMissing(path string) (bytes int64, ok bool, err error) {
 		}
 		seen = true
 		if f[2] != "+" && size > 0 {
-			bytes += size
+			if size > math.MaxInt64-bytes {
+				bytes = math.MaxInt64
+			} else {
+				bytes += size
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {

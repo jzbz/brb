@@ -969,6 +969,34 @@ func TestInitKeyLeavesOtherPeoplesDirectoriesAlone(t *testing.T) {
 		}
 	})
 
+	t.Run("symlink at default key directory is not chmodded through the link", func(t *testing.T) {
+		home := isolate(t)
+		shared := filepath.Join(home, "shared-brb")
+		if err := os.Mkdir(shared, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := dirMode(t, shared); got != 0o755 {
+			t.Skipf("umask left the fixture at %04o", got)
+		}
+		def := filepath.Join(home, ".config", "brb")
+		if err := os.MkdirAll(filepath.Dir(def), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(shared, def); err != nil {
+			t.Fatal(err)
+		}
+		status, _, errOut := runMain(t, "init-key")
+		if status != exitOK {
+			t.Fatalf("init-key exit = %d\n%s", status, errOut)
+		}
+		if got := dirMode(t, shared); got != 0o755 {
+			t.Errorf("symlink target mode = %04o after init-key, want 0755 left alone", got)
+		}
+		if !strings.Contains(errOut, "accessible to others (mode 0755)") {
+			t.Errorf("expected warning about open symlink target directory:\n%s", errOut)
+		}
+	})
+
 	t.Run("existing non-default recipients directory is left alone", func(t *testing.T) {
 		home := isolate(t)
 		shared := filepath.Join(home, "shared-keys")

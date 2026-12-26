@@ -782,7 +782,7 @@ mount_disc() {
   local mp="${1:-}"
   MOUNT_POINT=""
   if [[ -n "$mp" ]]; then
-    [[ -d "$mp" ]] || die "no such mount point: $mp"
+    [[ -d "$mp" ]] || die "no such mount point: $(esc_str "$mp")"
     MOUNT_POINT="$mp"; return 0
   fi
   mp="$(findmnt -n -o TARGET --source "$BURNER" 2>/dev/null | head -1 || true)"
@@ -820,6 +820,16 @@ unmount_disc() {
 # per line, so a name holding a newline comes back in pieces, and one piece can
 # read as a numbered name; the -f test on what was picked keeps such a piece
 # from counting unless a file of that name really is there.
+disc_numbered_images() {
+  local f
+  while IFS= read -r f; do
+    if [[ "$(disc_number_of "$f")" != 0 && -f "$1/data/$f" && ! -L "$1/data/$f" ]]; then
+      printf '%s\n' "$f"
+    fi
+  done < <(find "$1/data" -maxdepth 1 -type f -name 'disc*.squashfs.age' -printf '%f\n' 2>/dev/null | LC_ALL=C sort)
+  return 0
+}
+
 disc_identity() {
   local f
   while IFS= read -r f; do
@@ -857,6 +867,27 @@ disc_identity() {
 disc_number_of() {
   local d="" head
   if [[ "${1:-}" =~ ^disc([0123456789]+)\.squashfs\.age$ ]]; then
+    d="${BASH_REMATCH[1]}"
+    d="${d#"${d%%[!0]*}"}"
+  fi
+  if [[ -n "$d" ]] && (( ${#d} <= 18 )); then printf '%s' "$d"; return 0; fi
+  if (( ${#d} == 19 )); then
+    head="${d:0:18}"
+    if (( 10#$head < 922337203685477580 || (10#$head == 922337203685477580 && ${d:18:1} <= 7) )); then
+      printf '%s' "$d"; return 0
+    fi
+  fi
+  printf '0'
+}
+
+# The disc number named by any per-disc file in data/ (discNN.squashfs.age,
+# discNN.squashfs.sha512, discNN.squashfs.age.par2, ...), or 0 when the name
+# carries no positive disc number. Matches dataFileDiscNumber in
+# go/internal/restore/ingest.go with disc_number_of's digit and range rules so
+# both readers skip the exact same foreign-disc files.
+data_file_disc_number() {
+  local d="" head
+  if [[ "${1:-}" =~ ^disc([0123456789]+)\. ]]; then
     d="${BASH_REMATCH[1]}"
     d="${d#"${d%%[!0]*}"}"
   fi
@@ -1564,7 +1595,7 @@ ingest_public_identity() {  # ingest_public_identity MOUNTPOINT
     have="$(identity_key_of "$dst")"
     if [[ "$have" == "$key" ]]; then step "already have the archive's published key, $dst"; return 0; fi
     unmount_disc
-    die "the disc at $mp carries a different published key (identity.txt) from the one already in $dst: two different public archives are being ingested into one staging area. Point STAGING at an empty directory for this set and ingest it again."
+    die "the disc at $(esc_str "$mp") carries a different published key (identity.txt) from the one already in $dst: two different public archives are being ingested into one staging area. Point STAGING at an empty directory for this set and ingest it again."
   fi
   cp -- "$src" "$dst.part" || { rm -f -- "$dst.part"; warn "could not copy identity.txt off this disc"; return 1; }
   mv -f -- "$dst.part" "$dst"
@@ -1778,7 +1809,7 @@ cmd_verify_disc() {
   # each file's own sidecar; here it is the whole verdict. The Go reader refuses
   # the same name through discEntry.
   [[ -L "$mp/SHA512SUMS" ]] && die "$(esc_str "$mp"): SHA512SUMS on this disc is a symbolic link, which no disc brb wrote carries — nothing was read through it"
-  [[ -f "$mp/SHA512SUMS" ]] || die "no SHA512SUMS at $mp — is this one of ours?"
+  [[ -f "$mp/SHA512SUMS" ]] || die "no SHA512SUMS at $(esc_str "$mp") — is this one of ours?"
   # -L before the identity check, as ingest has it: a disc brb wrote holds
   # data/ as a real directory, and `find -P` will not descend a symlinked one,
   # so without this the disc read as unrecognised rather than hostile. The Go
@@ -1811,7 +1842,7 @@ cmd_verify_disc() {
       || warn "this disc belongs to archive '$(esc_str "$marc")', not '$ARCHIVE_NAME'"
   fi
 
-  log "verifying disc $n at $mp"
+  log "verifying disc $n at $(esc_str "$mp")"
   if verify_disc_sums "$mp" "$want"; then
     ok "disc $n verified"
   else
@@ -1822,7 +1853,7 @@ cmd_verify_disc() {
   # Leaving the disc in the drive is how the next verify-disc ends up re-reading
   # this one. Only touch the tray when we were the ones who found the disc in it.
   if [[ -z "${2:-}" ]]; then
-    eject "$BURNER" 2>/dev/null || warn "could not eject $BURNER — eject it by hand before the next disc"
+    eject -- "$BURNER" 2>/dev/null || warn "could not eject $BURNER — eject it by hand before the next disc"
   fi
 }
 
@@ -1963,7 +1994,9 @@ cmd_ingest() {
   # took it for the disc to read, and failed the same way. unmount_disc only
   # acts on a mount this script made, so it is a no-op on every other path.
   trap 'rm -f -- "$ENC_DIR"/*.part "$ENC_DIR"/*.part.mapfile "$STAGING/MANIFEST.txt.part"; unmount_disc' EXIT
-  local mp f base want prev_id="" this_id disc bad=0
+  local mp f base want prev_id="" this_id disc file_disc bad=0
+  local -a disc_imgs=()
+  local _img _joined
   while :; do
     # Deliberately not prompt_enter/confirm: both auto-return under --yes, so
     # neither loop exit was reachable and `brb --yes ingest` ran forever.
@@ -1988,9 +2021,23 @@ cmd_ingest() {
     # subdirectory too.
     [[ -n "$(find "$mp/data" -mindepth 1 -maxdepth 1 -type f -print -quit 2>/dev/null || true)" ]] \
       || die "$(esc_str "$mp")/data holds no file — is this one of ours? (the trap above has unmounted it, so the tray will open)"
+    # No disc brb wrote carries more than one numbered image. Refusing one
+    # before anything is staged stops a crafted disc from smuggling another
+    # disc's image alongside its own (matching ingestDisc in ingest.go).
+    disc_imgs=()
+    while IFS= read -r _img; do
+      if [[ -n "$_img" ]]; then disc_imgs+=( "$_img" ); fi
+    done < <(disc_numbered_images "$mp")
+    if (( ${#disc_imgs[@]} > 1 )); then
+      _joined=""
+      for _img in "${disc_imgs[@]}"; do
+        _joined="${_joined:+$_joined, }$(esc_str "$_img")"
+      done
+      die "$(esc_str "$mp") carries more than one numbered image ($_joined); a disc brb wrote holds one image — refusing to stage anything from it"
+    fi
     # eject is silently a no-op on a disc the user cannot unmount, and findmnt
     # then keeps reporting the old mount point. Nothing else in the loop notices.
-    this_id="$(disc_identity "$mp")"
+    this_id="${disc_imgs[0]:-}"
     if [[ -n "$prev_id" && "$this_id" == "$prev_id" ]]; then
       # disc_identity is a filename read off the disc, so it is escaped before
       # it reaches a terminal, exactly like the names ingest_one prints.
@@ -2003,7 +2050,7 @@ cmd_ingest() {
     # into one flat staging directory (see staged_name).
     disc="$(disc_number_of "$this_id")"
     (( disc > 0 )) \
-      || warn "$mp carries no numbered image, so its sidecars.par2 is staged under the flat name and another disc's may already be there"
+      || warn "$(esc_str "$mp") carries no numbered image, so its sidecars.par2 is staged under the flat name and another disc's may already be there"
     read_disc_sums "$mp"
     # The index first: it is the one file every disc of a set carries
     # identically, so a disc whose copy disagrees is either from another set
@@ -2038,6 +2085,20 @@ cmd_ingest() {
           warn "$(esc_str "$base") on this disc has a name staging keeps for its own bookkeeping, and no disc brb wrote carries one in data/ — not staging it"
           continue ;;
       esac
+      # Per-disc files (discNN.squashfs.sha512, discNN.squashfs.age.par2, ...)
+      # must belong to this disc's own number (withoutForeignDiscNames in
+      # go/internal/restore/ingest.go): otherwise a later disc carrying the
+      # genuine pinned index can overwrite another disc's staged sidecars or
+      # parity using hashes from its own SHA512SUMS.
+      file_disc="$(data_file_disc_number "$base")"
+      if (( file_disc > 0 && file_disc != disc )); then
+        if (( disc > 0 )); then
+          warn "$(esc_str "$base") on this disc names disc $file_disc, not disc $disc — no disc brb wrote carries another disc's files in data/, so not staging it"
+        else
+          warn "$(esc_str "$base") on this disc names disc $file_disc, but this disc carries no numbered image — not staging it"
+        fi
+        continue
+      fi
       want="${DISC_SUMS[data/$base]:-}"
       [[ -n "$want" ]] || want="$(disc_sidecar_sum "$f")"
       ingest_one "$f" "$ENC_DIR/$(staged_name "$base" "$disc")" "$want" || bad=$(( bad + 1 ))
@@ -2075,7 +2136,7 @@ cmd_ingest() {
     # itself: with an explicit mount path the drive was never read, and
     # ejecting it would pop unrelated media (the same guard verify-disc has).
     if [[ -z "${1:-}" ]]; then
-      eject "$BURNER" 2>/dev/null \
+      eject -- "$BURNER" 2>/dev/null \
         || warn "could not eject $BURNER (still mounted?) — eject it by hand before inserting the next disc"
     fi
     prompt_media "another disc? press Enter to continue, or type q to stop" || break
@@ -2481,13 +2542,14 @@ IMAGE_STRAY=0
 IMAGE_LISTED=""
 list_image() {  # list_image IMAGE
   [[ "$IMAGE_LISTED" == "$1" ]] && return 0
-  local img="$1" rc=0 status="" summary last
+  local img="$1" img_arg="$1" rc=0 status="" summary last
+  if [[ "$img_arg" == -* ]]; then img_arg="./$img_arg"; fi
   # unsquashfs's own stderr is deliberately NOT silenced: when this dies, the
   # reason it gives should be readable next to what the tool itself said.
   IMAGE_ENTRIES=()
   mapfile -t IMAGE_ENTRIES < <(
     prc=0
-    unsquashfs -ll "$img" | LC_ALL=C awk '
+    unsquashfs -ll "$img_arg" | LC_ALL=C awk '
     BEGIN { root = "squashfs-root" }
     {
       rest = $0; fields = 1
@@ -3125,10 +3187,11 @@ cmd_restore() {
     # exactly the same thing with its error sent to /dev/null, where list_image
     # stops on the same failure with the error in view. Now it stops here too,
     # and the decrypted image stays where it is, as list_image leaves it.
-    local precheck="$only" lrc=0 arc=0
+    local precheck="$only" lrc=0 arc=0 img_arg="$img"
+    if [[ "$img_arg" == -* ]]; then img_arg="./$img_arg"; fi
     if [[ "$only" == *$'\n'* || "$only" == *$'\r'* ]]; then precheck=""; fi
     if [[ -n "$precheck" ]]; then
-      unsquashfs -l "$img" | P="squashfs-root/$only" LC_ALL=C awk \
+      unsquashfs -l "$img_arg" | P="squashfs-root/$only" LC_ALL=C awk \
           '!f && ($0 == ENVIRON["P"] || index($0, ENVIRON["P"] "/") == 1) { f = 1 } END { exit !f }' \
         || { lrc=${PIPESTATUS[0]} arc=${PIPESTATUS[1]}; }
       (( lrc == 0 )) \
@@ -3165,7 +3228,7 @@ cmd_restore() {
     # documented normal case, so ask only for the xattrs we can actually set.
     local -a ua=( -d "$dest" -f -no-progress -no-wildcards )
     if (( EUID == 0 )); then ua+=( -xattrs ); else ua+=( -user-xattrs ); fi
-    ua+=( "$img" )
+    ua+=( "$img_arg" )
     [[ -n "$only" ]] && ua+=( "$only" )
 
     # unsquashfs exits 1 on a fatal error and 2 when it finished but hit
@@ -3298,7 +3361,7 @@ cmd_mount() {
   # mountArgs in go/internal/restore/mount.go, which passes this same list. And
   # "--", so a mount point with a leading dash is not read as options.
   mount -o loop,ro,nosuid,nodev -- "$img" "$mp" || die "mount failed"
-  ok "disc $n mounted read-only at $mp"
+  ok "disc $n mounted read-only at $(esc_str "$mp")"
   step "unmount with: umount $(shell_path "$mp")"
 }
 
@@ -3520,9 +3583,11 @@ cmd_list() {
   enc="$(printf '%s/disc%02d.squashfs.age' "$ENC_DIR" "$n")"
   [[ -f "$enc" ]] || die "no image for disc $n in $ENC_DIR"
   prepare_image "$enc"; img="$PREPARED_IMG"
+  local img_arg="$img"
+  if [[ "$img_arg" == -* ]]; then img_arg="./$img_arg"; fi
   # The listing carries attacker-chosen filenames, so it is escaped on a
   # terminal exactly as the index is — and left byte-faithful in a pipe.
-  unsquashfs -ll "$img" | esc_out
+  unsquashfs -ll "$img_arg" | esc_out
 }
 
 # ---------------------------------------------------------------------------

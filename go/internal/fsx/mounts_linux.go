@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,15 +50,34 @@ func MountPointsUnder(dir string) (mps []string, ok bool, err error) {
 		return nil, false, nil
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	mps, err = parseMountinfo(f, dir, real)
+	if err != nil {
+		return nil, false, fmt.Errorf("reading /proc/self/mountinfo: %w", err)
+	}
+	return mps, true, nil
+}
+
+// parseMountinfo extracts mount points at or below real from a
+// /proc/self/mountinfo stream and returns them rewritten under dir.
+func parseMountinfo(r io.Reader, dir, real string) ([]string, error) {
+	sc := bufio.NewScanner(r)
 	// A line holds two paths of up to PATH_MAX each, every byte of which may
 	// be escaped to four, and the mount's options; a megabyte covers it.
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	var mps []string
 	for sc.Scan() {
-		// The fifth field is the mount point. The kernel writes a space, tab,
-		// newline or backslash in it as an octal escape, so splitting the line
-		// on spaces cannot cut a path in two.
-		fields := strings.Fields(sc.Text())
+		// Fields are separated by single ASCII spaces. The kernel's
+		// mangle_path escapes only space (\040), tab (\011), newline (\012)
+		// and backslash (\134), so other Unicode/ASCII whitespace such as \r,
+		// \v, \f, U+00A0 or U+202F appears verbatim in fields 3 (mount root)
+		// and 4 (mount point). Splitting with strings.Fields would cut those
+		// paths in two and shift fields[4] off the mount point, hiding a
+		// same-filesystem bind mount from freshDiscDir's RemoveAll.
+		line := sc.Text()
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, " ")
 		if len(fields) < 5 {
 			continue
 		}
@@ -68,11 +88,11 @@ func MountPointsUnder(dir string) (mps []string, ok bool, err error) {
 		mps = append(mps, filepath.Join(dir, rel))
 	}
 	if err := sc.Err(); err != nil {
-		return nil, false, fmt.Errorf("reading /proc/self/mountinfo: %w", err)
+		return nil, err
 	}
 	// Byte order puts dir, whose rel is ".", before anything below it.
 	sort.Strings(mps)
-	return mps, true, nil
+	return mps, nil
 }
 
 // unescapeMountinfo undoes the kernel's escaping of a mountinfo path: a

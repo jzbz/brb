@@ -1168,6 +1168,39 @@ func TestArchiveNameLength(t *testing.T) {
 	}
 }
 
+// TestArchiveNameControlBytes pins that C0, DEL, '/' and C1 terminal controls
+// in both spellings (UTF-8 U+0080..U+009F and raw 0x80..0x9F outside valid
+// UTF-8) are rejected, while printable multi-byte UTF-8 whose continuation
+// bytes land in 0x80..0x9F stays accepted.
+func TestArchiveNameControlBytes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		archive string
+		wantErr bool
+	}{
+		{"plain ASCII", "photos-2026", false},
+		{"valid UTF-8 with 0x80..0x9f continuation bytes", "photos-été-日本語-Ω", false},
+		{"newline", "a\nb", true},
+		{"escape", "a\x1b[31mb", true},
+		{"DEL", "a\x7fb", true},
+		{"slash", "a/b", true},
+		{"UTF-8 C1 U+0080", "a\u0080b", true},
+		{"UTF-8 C1 CSI U+009B", "a\u009b2Jb", true},
+		{"raw 8-bit C1 0x80", "a\x80b", true},
+		{"raw 8-bit C1 CSI 0x9B", "a\x9b2Jb", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkArchiveName(tc.archive)
+			if tc.wantErr && err == nil {
+				t.Fatalf("checkArchiveName(%q) = nil, want error", tc.archive)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("checkArchiveName(%q) = %v, want nil", tc.archive, err)
+			}
+		})
+	}
+}
+
 // TestSettingsBoundedAgainstTheToolTheyReach pins three settings that Validate
 // let through and a later stage refused, each of them hours into a run.
 //

@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jzbz/brb/internal/disc"
 )
@@ -1063,8 +1064,10 @@ const maxArchiveName = 128
 
 // checkArchiveName rejects an ARCHIVE_NAME that cannot be written into a
 // document and read back as itself: any C0 control byte (newline, tab, CR,
-// ESC), DEL, and '/' — the last is not used as a path component today, but a
-// name that could not become one is cheap insurance.
+// ESC), DEL, C1 controls in either spelling (UTF-8 U+0080..U+009F or raw
+// 0x80..0x9F bytes outside valid UTF-8, matching ui.Visible), and '/' — the
+// last is not used as a path component today, but a name that could not become
+// one is cheap insurance.
 //
 // Length is checked for a different reason, and it is checked here because
 // this is the only moment it costs nothing. ISO_MODE is "ondemand" by default,
@@ -1073,11 +1076,26 @@ const maxArchiveName = 128
 // finished, and then failed every `burn` and `iso` afterwards, with the run
 // that could have been stopped in its first second already hours gone.
 func checkArchiveName(name string) error {
-	for _, r := range name {
-		if r < 0x20 || r == 0x7f || r == '/' {
+	for i := 0; i < len(name); {
+		c := name[i]
+		if c < 0x80 {
+			if c < 0x20 || c == 0x7f || c == '/' {
+				return fmt.Errorf("ARCHIVE_NAME must not contain %q: it is copied verbatim "+
+					"into MANIFEST.txt and README.md on every disc", rune(c))
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(name[i:])
+		if r >= 0x80 && r <= 0x9f {
 			return fmt.Errorf("ARCHIVE_NAME must not contain %q: it is copied verbatim "+
 				"into MANIFEST.txt and README.md on every disc", r)
 		}
+		if r == utf8.RuneError && size == 1 && c <= 0x9f {
+			return fmt.Errorf("ARCHIVE_NAME must not contain byte 0x%02x: it is copied verbatim "+
+				"into MANIFEST.txt and README.md on every disc", c)
+		}
+		i += size
 	}
 	if n := len(name); n > maxArchiveName {
 		return fmt.Errorf("ARCHIVE_NAME is %d bytes; it becomes the ISO's publisher field, which "+

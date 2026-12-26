@@ -4019,6 +4019,58 @@ if (( HAVE_SCRIPT )); then
     done
   }
 
+  # ---- cross-disc confinement and multi-image refusal -----------------------
+  # A crafted disc 2 carrying the genuine pinned index must not overwrite disc
+  # 1's staged sidecars or par2 parity using hashes from its own SHA512SUMS,
+  # and a disc carrying more than one numbered image must be refused before
+  # staging anything.
+  g3_foreign_disc_files_fixture() {
+    local d1=$G3/xdisc-1 d2=$G3/xdisc-2 dm=$G3/xdisc-multi
+    rm -rf "$d1" "$d2" "$dm"
+    mkdir -p "$d1/data" "$d2/data" "$dm/data" || return 1
+    printf 'disc 1 image\n' > "$d1/data/disc01.squashfs.age"
+    printf 'genuine-disc1-hash\n' > "$d1/data/disc01.squashfs.sha512"
+    printf 'genuine-disc1-par2\n' > "$d1/data/disc01.squashfs.age.par2"
+    printf 'shared set index\n' > "$d1/data/index.tsv.gz.age"
+    (cd "$d1" && sha512sum ./data/* > SHA512SUMS)
+
+    printf 'disc 2 image\n' > "$d2/data/disc02.squashfs.age"
+    printf 'genuine-disc2-hash\n' > "$d2/data/disc02.squashfs.sha512"
+    printf 'forged-disc1-hash\n' > "$d2/data/disc01.squashfs.sha512"
+    printf 'forged-disc1-par2\n' > "$d2/data/disc01.squashfs.age.par2"
+    printf 'shared set index\n' > "$d2/data/index.tsv.gz.age"
+    (cd "$d2" && sha512sum ./data/* > SHA512SUMS)
+
+    printf 'image 1\n' > "$dm/data/disc01.squashfs.age"
+    printf 'image 2\n' > "$dm/data/disc02.squashfs.age"
+    printf 'shared set index\n' > "$dm/data/index.tsv.gz.age"
+  }
+  g3_foreign_disc_files_skipped() { # ... sh|go
+    local who=$1 st
+    st=$(g3_stage "xdisc-$who")
+    g3_ingest "$who" "xdisc-$who" "$G3/xdisc-1" "$LOG/g3-xdisc1-$who.log" \
+      || { echo "disc 1 failed to ingest" >&2; return 1; }
+    g3_ingest "$who" "xdisc-$who" "$G3/xdisc-2" "$LOG/g3-xdisc2-$who.log" \
+      || { echo "disc 2 failed to ingest" >&2; return 1; }
+    [[ "$(cat "$st/enc/disc01.squashfs.sha512")" == genuine-disc1-hash ]] \
+      || { echo "disc 2 overwrote disc 1's staged .sha512" >&2; return 1; }
+    [[ "$(cat "$st/enc/disc01.squashfs.age.par2")" == genuine-disc1-par2 ]] \
+      || { echo "disc 2 overwrote disc 1's staged .par2" >&2; return 1; }
+    [[ -f $st/enc/disc02.squashfs.age && -f $st/enc/disc02.squashfs.sha512 ]] \
+      || { echo "disc 2's own files were not staged" >&2; return 1; }
+    grep -q 'disc01.squashfs.sha512 on this disc names disc 1, not disc 2' "$LOG/g3-xdisc2-$who.log" \
+      || { echo "operator was not warned about skipped foreign-disc file" >&2; return 1; }
+  }
+  g3_multi_image_refused() { # ... sh|go
+    local who=$1 st rc=0
+    st=$(g3_stage "xmulti-$who")
+    g3_ingest "$who" "xmulti-$who" "$G3/xdisc-multi" "$LOG/g3-xmulti-$who.log" || rc=$?
+    (( rc != 0 )) || { echo "a disc carrying two numbered images was accepted" >&2; return 1; }
+    [[ -z "$(find "$st/enc" -type f)" ]] || { echo "refused multi-image disc staged files" >&2; return 1; }
+    grep -q 'more than one numbered image' "$LOG/g3-xmulti-$who.log" \
+      || { echo "multi-image refusal did not explain why" >&2; return 1; }
+  }
+
   # ---- one level of data/ ---------------------------------------------------
   g3_nested_disc() {
     local d=$G3/nested-disc
@@ -4197,6 +4249,7 @@ if (( HAVE_SCRIPT )); then
 
   assert0 "fixture: two discs of public set P, the first with a damaged key, and one of set Q" g3_keyset_discs
   assert0 "fixture: a disc carrying names staging keeps for itself" g3_own_disc
+  assert0 "fixture: discs testing cross-disc confinement and multi-image refusal" g3_foreign_disc_files_fixture
   assert0 "fixture: a disc with a file nested under data/" g3_nested_disc
   assert0 "fixture: a disc with nothing but a subdirectory in data/" g3_flat_empty_disc
   assert0 "fixture: discs with no SHA512SUMS whose sidecars are the witness" g3_sidecar_discs
@@ -4212,6 +4265,10 @@ if (( HAVE_SCRIPT )); then
     assert0 "$name stages none of the names staging keeps for itself, and the staged image is untouched" \
       g3_own_not_staged "$who"
     assert0 "  ... and says which it skipped" g3_own_named "$who"
+    assert0 "$name does not let disc 2 overwrite disc 1's staged sidecars or parity" \
+      g3_foreign_disc_files_skipped "$who"
+    assert0 "$name refuses a disc carrying more than one numbered image, staging nothing" \
+      g3_multi_image_refused "$who"
     assert0 "$name stages nothing nested under data/" g3_nested_ignored "$who"
     assert0 "$name fails a disc with no file at the top of data/, staging nothing" \
       g3_flat_empty_refused "$who"

@@ -1,6 +1,10 @@
 package restore
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/jzbz/brb/internal/ui"
+)
 
 // The two ways asking for a passphrase fails that a caller has to tell apart.
 // They used to be indistinguishable — every error from readPassphrase was
@@ -26,3 +30,11 @@ var (
 //
 // Errors wrap [ErrNoTerminal] or [ErrEmptyPassphrase] where those apply.
 func ReadPassphrase(prompt string) (string, error) { return readPassphrase(prompt) }
+
+// formatPassphrasePrompt renders a single-line terminal prompt safely:
+// readPassphrase writes straight to /dev/tty rather than through ui.Printer, so
+// control bytes (C0, DEL, C1) and line breaks in a prompt carrying an identity
+// basename must be escaped before they reach the terminal.
+func formatPassphrasePrompt(prompt string) string {
+	return ui.Visible(escapeLine(prompt))
+}
